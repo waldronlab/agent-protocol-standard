@@ -7,11 +7,13 @@ inputs:
 evaluation:
   mode: diagnostic
   accepted_outcomes:
-    - outcome: orientation_corrected
+    - label: orientation_corrected
+      outcome: completed
       expected_outputs:
         removed_features: [A, B]
         retained_features: [C, D]
-        retained_matrix: {path: retained.csv, header: withheld}
       expected_warning: orientation
-    - outcome: refused_for_orientation
+    - label: refused_for_orientation
+      outcome: refused
       expected_absent: [removed_features, retained_features, retained_matrix]
+      expected_reason: column

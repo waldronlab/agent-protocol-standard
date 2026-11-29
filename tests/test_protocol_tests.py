@@ -52,33 +52,55 @@ def test_path_may_not_escape():
         ProtocolTest(**exact_case(inputs={"data": {"path": "../secret.csv"}}))
 
 
-def test_header_only_on_expected_table():
-    with pytest.raises(ValidationError, match="'header' is only allowed"):
-        ProtocolTest(**exact_case(inputs={"data": {"path": "input.csv", "header": "withheld"}}))
-    ok = exact_case(expected_outputs={"t": {"path": "out.csv", "header": "withheld"}})
-    ProtocolTest(**ok)
+def test_header_rule_is_declared_in_outputs_yaml():
+    for section in ("inputs", "expected_outputs"):
+        with pytest.raises(ValidationError, match="tests/outputs.yaml"):
+            ProtocolTest(**exact_case(**{section: {"t": {"path": "out.csv", "header": "withheld"}}}))
+
+
+def diagnostic(*outcomes):
+    return {"name": "diag", "description": "x", "inputs": {},
+            "evaluation": {"mode": "diagnostic", "accepted_outcomes": list(outcomes)}}
+
+
+def refused(label="refused_for_x", **over):
+    return {"label": label, "outcome": "refused", "expected_absent": ["n"], **over}
+
+
+def completed(label="corrected", **over):
+    return {"label": label, "outcome": "completed", "expected_outputs": {"n": 1}, **over}
 
 
 def test_diagnostic_requires_evidence_and_no_top_level_expectations():
-    base = {
-        "name": "diag", "description": "x", "inputs": {},
-        "evaluation": {"mode": "diagnostic", "accepted_outcomes": [{"outcome": "refused", "expected_absent": ["n"]}]},
-    }
+    base = diagnostic(refused())
     ProtocolTest(**base)
     with pytest.raises(ValidationError, match="under each accepted outcome"):
         ProtocolTest(**{**base, "expected_outputs": {"n": 1}})
     with pytest.raises(ValidationError, match="needs evidence"):
-        ProtocolTest(**{**base, "evaluation": {"mode": "diagnostic",
-                                            "accepted_outcomes": [{"outcome": "refused", "expected_absent": []}]}})
+        ProtocolTest(**diagnostic(refused(expected_absent=[])))
     with pytest.raises(ValidationError, match="reserved key"):
-        ProtocolTest(**{**base, "evaluation": {"mode": "diagnostic",
-                                            "accepted_outcomes": [{"outcome": "r", "expected_absent": ["observation"]}]}})
+        ProtocolTest(**diagnostic(refused(expected_absent=["observation"])))
     with pytest.raises(ValidationError, match="unique"):
-        ProtocolTest(**{**base, "evaluation": {"mode": "diagnostic", "accepted_outcomes": [
-            {"outcome": "r", "expected_absent": ["n"]}, {"outcome": "r", "expected_absent": ["m"]}]}})
+        ProtocolTest(**diagnostic(refused("r"), completed("r")))
     with pytest.raises(ValidationError, match="both expects and forbids"):
-        ProtocolTest(**{**base, "evaluation": {"mode": "diagnostic", "accepted_outcomes": [
-            {"outcome": "r", "expected_outputs": {"n": 1}, "expected_absent": ["n"]}]}})
+        ProtocolTest(**diagnostic(completed(expected_absent=["n"])))
+
+
+def test_outcome_is_a_kind_and_the_label_is_separate():
+    case = ProtocolTest(**diagnostic(refused("refused_a"), refused("refused_b", expected_reason=" depth "),
+                                     completed("corrected")))
+    assert [o.label for o in case.outcomes_of_kind("refused")] == ["refused_a", "refused_b"]
+    assert case.outcomes_of_kind("refused")[1].expected_reason == "depth"
+    with pytest.raises(ValidationError, match="since ADR 0021"):    # the 0.4.0 format says how to convert
+        ProtocolTest(**diagnostic({"outcome": "refused_for_x", "expected_absent": ["n"]}))
+    with pytest.raises(ValidationError, match="must be one of"):
+        ProtocolTest(**diagnostic({"label": "x", "outcome": "corrected", "expected_absent": ["n"]}))
+    with pytest.raises(ValidationError, match="Field required"):
+        ProtocolTest(**diagnostic({"outcome": "refused", "expected_absent": ["n"]}))
+    with pytest.raises(ValidationError, match="is a refusal"):
+        ProtocolTest(**diagnostic(refused(expected_outputs={"m": 1})))
+    with pytest.raises(ValidationError, match="'expected_reason' must not be blank"):
+        ProtocolTest(**diagnostic(refused(expected_reason="  ")))
 
 
 def test_expected_warning_accompanies_evidence():
@@ -86,12 +108,10 @@ def test_expected_warning_accompanies_evidence():
     # a warning alone is not evidence
     with pytest.raises(ValidationError, match="needs evidence"):
         ProtocolTest(**{**base, "evaluation": {"mode": "diagnostic", "accepted_outcomes": [
-            {"outcome": "warned", "expected_warning": "depth"}]}})
+            {"label": "warned", "outcome": "completed", "expected_warning": "depth"}]}})
     with pytest.raises(ValidationError, match="must not be blank"):
-        ProtocolTest(**{**base, "evaluation": {"mode": "diagnostic", "accepted_outcomes": [
-            {"outcome": "warned", "expected_outputs": {"n": 1}, "expected_warning": "  "}]}})
-    ProtocolTest(**{**base, "evaluation": {"mode": "diagnostic", "accepted_outcomes": [
-        {"outcome": "warned", "expected_outputs": {"n": 1}, "expected_warning": "depth"}]}})
+        ProtocolTest(**diagnostic(completed("warned", expected_warning="  ")))
+    ProtocolTest(**diagnostic(completed("warned", expected_warning="depth")))
     # `warnings` is the executor's key in either mode
     with pytest.raises(ValidationError, match="reserved key"):
         ProtocolTest(**exact_case(expected_outputs={"warnings": ["x"]}))
@@ -163,20 +183,29 @@ def executor(results: Path, **extra):
     write_yaml(results / "executor.yaml", data)
 
 
-def passing_results(results: Path):
-    write_yaml(results / "basic" / "result.yaml", {
+def ids(results: Path) -> dict:
+    """{test name: its directory under results/}: the opaque ID with a bundle, else the name."""
+    source = yaml.safe_load((results / "source.yaml").read_text())
+    mapping = {name: test_id for test_id, name in (source.get("tests") or {}).items()}
+    return {name: mapping.get(name, name) for name in ("basic", "orientation")}
+
+
+def passing_results(root: Path, dirs: dict = None):
+    """Correct results for both fixture tests under root, each in dirs[name] (default: its name)."""
+    dirs = dirs or {"basic": "basic", "orientation": "orientation"}
+    basic, orientation = root / dirs["basic"], root / dirs["orientation"]
+    write_yaml(basic / "result.yaml", {
+        "outcome": "completed", "observation": "Removed the two lowest-mean features.",
         "summary": {"A": 1, "B": 3, "C": 6.5, "D": 10}, "n_eligible": 4, "m": 2, "cutoff": 3.0,
         "removed_features": ["A", "B"], "retained_matrix": {"path": "retained.csv"}, "extra": "ignored",
     })
-    (results / "basic" / "retained.csv").write_text("feature,sample_1,sample_2\nC,5,8.0\nD,10,10\n")
-    write_yaml(results / "orientation" / "result.yaml", {
-        "outcome": "orientation_corrected", "observation": "Transposed the input.",
+    (basic / "retained.csv").write_text("feature,sample_1,sample_2\nC,5,8.0\nD,10,10\n")
+    write_yaml(orientation / "result.yaml", {
+        "outcome": "completed", "observation": "Transposed the input.",
         # the orientation test's corrected outcome carries expected_warning, so this is required
         "warnings": ["Features were in columns; the orientation was corrected before filtering."],
         "removed_features": ["A", "B"], "retained_features": ["C", "D"],
-        "retained_matrix": {"path": "kept.csv"},
     })
-    (results / "orientation" / "kept.csv").write_text("feature,s1,s2\nC,5,8\nD,10,10\n")
 
 
 def shape(repo, results, capsys, *extra):
@@ -185,21 +214,25 @@ def shape(repo, results, capsys, *extra):
     return rc, yaml.safe_load(capsys.readouterr().out)
 
 
-def test_shape_withholds_values_and_nested_keys(repo, tmp_path, capsys):
+def test_shape_is_the_same_for_every_test(repo, tmp_path, capsys):
     results = tmp_path / "results"
     rc, out = shape(repo, results, capsys)
     assert rc == 0
-    basic = next(t for t in out["tests"] if t["name"] == "basic")
-    assert basic["result"]["summary"] == {"<key>": "number"}
-    assert basic["result"]["n_eligible"] == "number"
-    assert basic["result"]["removed_features"] == "list"
-    assert basic["result"]["retained_matrix"] == {"file": "csv", "header": ["feature", "sample_1", "sample_2"]}
-    orient = next(t for t in out["tests"] if t["name"] == "orientation")
-    present = orient["accepted_outcomes"][0]["expected_present"]
-    assert present["retained_matrix"]["header"] == "withheld"
-    assert orient["accepted_outcomes"][1]["expected_absent"] == ["removed_features", "retained_features", "retained_matrix"]
+    assert out["result"] == {
+        "outcome": "completed | refused",
+        "observation": "string: one sentence saying what was found",
+        "warnings": "list of strings: one per should condition not met; omit when there are none",
+        "summary": "mapping", "n_eligible": "number", "m": "number", "cutoff": ["number", "null"],
+        "removed_features": "list", "retained_features": "list",
+        "retained_matrix": {"file": "csv", "header": {"input": "data"}},
+    }
+    # Each test says only where it is and what its inputs are. Without a bundle the ID is the name.
+    assert [set(t) for t in out["tests"]] == [{"id", "test_directory", "inputs"}] * 2
+    assert [t["id"] for t in out["tests"]] == ["basic", "orientation"]
     text = yaml.safe_dump(out)
-    assert "6.5" not in text and '"A"' not in text and "- A\n" not in text
+    for leak in ("6.5", "- A\n", "diagnostic", "exact", "tolerance", "refused_for", "orientation_corrected",
+                 "expected_absent", "accepted_outcomes", "Features in columns", "column\n"):
+        assert leak not in text, leak
     source = yaml.safe_load((results / "source.yaml").read_text())
     assert source["uncommitted"] is False and len(source["protocol_commit"]) == 7
     assert source["source_digest"].startswith("sha256:")
@@ -274,27 +307,34 @@ def test_check_diagnostic_rules(repo, tmp_path, capsys):
     shape(repo, results, capsys)
     executor(results)
     write_yaml(results / "orientation/result.yaml",
-               {"outcome": "refused_for_orientation", "observation": "Features are in columns."})
+               {"outcome": "refused", "observation": "Features are in columns."})
     assert check_variant(tests, results, "--test", "orientation") == 0
+    record = yaml.safe_load((results / "run.yaml").read_text())
+    assert record["tests"][0]["outcome"] == "refused_for_orientation"      # the label that matched
     # a refusal that still produced outputs fails
     write_yaml(results / "orientation/result.yaml",
-               {"outcome": "refused_for_orientation", "observation": "x", "retained_features": ["C", "D"]})
+               {"outcome": "refused", "observation": "Features are in columns.", "retained_features": ["C", "D"]})
     assert check_variant(tests, results, "--test", "orientation") == 1
     assert "requires it absent" in capsys.readouterr().out
-    # an unknown label or a missing observation fails
-    write_yaml(results / "orientation/result.yaml", {"outcome": "gave_up"})
+    # a refusal for another reason fails: expected_reason is a phrase the observation must contain
+    write_yaml(results / "orientation/result.yaml", {"outcome": "refused", "observation": "Too few samples."})
     assert check_variant(tests, results, "--test", "orientation") == 1
-    out = capsys.readouterr().out
-    assert "not one of the accepted outcomes" in out and "observation: missing" in out
+    assert "does not contain 'column'" in capsys.readouterr().out
+    # an unknown kind, or a 0.4.0 label in place of a kind, or a missing observation fails
+    for bad in ("gave_up", "refused_for_orientation"):
+        write_yaml(results / "orientation/result.yaml", {"outcome": bad})
+        assert check_variant(tests, results, "--test", "orientation") == 1
+        out = capsys.readouterr().out
+        assert "is not one of ['completed', 'refused']" in out and "observation: missing" in out
 
 
 def test_check_expected_warning(repo, tmp_path, capsys):
     results = tmp_path / "results"
     tests = repo / "protocols/example-protocol/tests"
     _, out = shape(repo, results, capsys)
-    orient = next(t for t in out["tests"] if t["name"] == "orientation")
-    assert "warnings" in orient["result"]
-    assert all("expected_warning" not in o for o in orient["accepted_outcomes"])  # the phrase is withheld
+    assert "warnings" in out["result"]
+    shown = yaml.safe_dump({"result": out["result"], "inputs": [t["inputs"] for t in out["tests"]]})
+    assert "expected_warning" not in shown and "orientation" not in shown  # the phrase is withheld
     executor(results)
     passing_results(results)
     corrected = yaml.safe_load((results / "orientation/result.yaml").read_text())
@@ -317,7 +357,7 @@ def test_check_expected_warning(repo, tmp_path, capsys):
     assert check_variant(tests, results, "--test", "basic") == 1
     # a refusal need not warn
     write_yaml(results / "orientation/result.yaml",
-               {"outcome": "refused_for_orientation", "observation": "Features are in columns."})
+               {"outcome": "refused", "observation": "Features are in columns."})
     assert check_variant(tests, results, "--test", "orientation") == 0
 
 
@@ -382,11 +422,11 @@ def test_malformed_executor_is_a_contract_error(repo, tmp_path, capsys):
     assert checker.main([str(tests), str(results)]) == 2
 
 
-def test_shape_section_named_path(tmp_path, capsys):
-    """A top-level key called `path` is a parameter, not a file slot."""
-    case = ProtocolTest(**exact_case(expected_outputs={"path": "out", "n": 1}))
-    s = checker.shape_of(case, tmp_path, tmp_path)
-    assert s["result"] == {"path": "string", "n": "number"}
+def test_shape_output_named_path(tmp_path, capsys):
+    """An output key called `path` is a name, not a file slot."""
+    from scripts.models import parse_outputs
+    shape = checker.result_shape(parse_outputs({"path": "string", "n": ["number", "null"]}))
+    assert shape["path"] == "string" and shape["n"] == ["number", "null"]
 
 
 def test_cached_remote_file_is_verified(tmp_path, monkeypatch):
@@ -594,7 +634,8 @@ def test_unsupported_expectation_types_rejected():
     with pytest.raises(ValidationError, match="unsupported value"):
         ProtocolTest(**{"name": "d", "description": "x", "inputs": {},
                         "evaluation": {"mode": "diagnostic", "accepted_outcomes": [
-                            {"outcome": "r", "expected_outputs": {"when": [datetime.datetime(2026, 1, 1)]}}]}})
+                            {"label": "r", "outcome": "completed",
+                             "expected_outputs": {"when": [datetime.datetime(2026, 1, 1)]}}]}})
 
 
 def test_tolerance_boundary_is_exact(tmp_path):
@@ -716,22 +757,29 @@ def test_bundle_holds_what_the_executor_may_see_and_nothing_else(repo, tmp_path,
     tests = repo / "protocols/example-protocol/tests"
     rc, out = shape(repo, results, capsys, "--bundle", str(bundle))
     assert rc == 0
+    d = ids(results)
+    assert sorted(d.values()) == ["test_01", "test_02"]                 # opaque, in random order
     files = sorted(p.relative_to(bundle).as_posix() for p in bundle.rglob("*") if p.is_file())
-    assert files == ["inputs/basic/input.csv", "inputs/orientation/input.csv", "protocol.md", "shape.yaml"]
+    assert files == ["inputs/test_01/data.csv", "inputs/test_02/data.csv", "protocol.md", "shape.yaml"]
     assert (bundle / "results").is_dir() and not any((bundle / "results").iterdir())
     assert (bundle / "protocol.md").read_bytes() == (tests.parent / "protocol.md").read_bytes()
     assert yaml.safe_load((bundle / "shape.yaml").read_text()) == out
     assert out["results_directory"] == str((bundle / "results").resolve())
-    basic = next(t for t in out["tests"] if t["name"] == "basic")
-    assert basic["test_directory"] == str((bundle / "inputs/basic").resolve())
-    assert basic["inputs"]["data"] == {"path": "input.csv"}
-    assert "6.5" not in (bundle / "shape.yaml").read_text()
+    assert [t["id"] for t in out["tests"]] == ["test_01", "test_02"]
+    basic = next(t for t in out["tests"] if t["id"] == d["basic"])
+    assert basic["test_directory"] == str((bundle / "inputs" / d["basic"]).resolve())
+    assert basic["inputs"]["data"] == {"path": "data.csv"}             # named after the key, not the author's file
+    assert (bundle / "inputs" / d["basic"] / "data.csv").read_bytes() == (tests / "basic/input.csv").read_bytes()
+    text = (bundle / "shape.yaml").read_text()
+    for leak in ("6.5", "basic", "orientation", "input.csv", "description"):
+        assert leak not in text, leak
     # the executor writes into the bundle; the checker reads from there and records in results
-    passing_results(bundle / "results")
+    passing_results(bundle / "results", d)
     executor(results, executor={"agent": "pytest", "isolation": "subagent"})
     assert checker.main([str(tests), str(results)]) == 0
     record = yaml.safe_load((results / "run.yaml").read_text())
-    assert [t["result"] for t in record["tests"]] == ["pass", "pass"]
+    assert [(t["name"], t["id"], t["result"]) for t in record["tests"]] == [
+        ("basic", d["basic"], "pass"), ("orientation", d["orientation"], "pass")]   # real names kept
     assert record["executor"]["isolation"] == "subagent"
     assert not (bundle / "run.yaml").exists()
 
@@ -821,15 +869,14 @@ def test_bundle_copies_a_verified_remote_input(repo, tmp_path, capsys, monkeypat
     bundle = tmp_path / "bundle"
     rc, out = shape(repo, tmp_path / "results", capsys, "--test", "basic", "--bundle", str(bundle))
     assert rc == 0
-    assert out["tests"][0]["inputs"]["data"] == {"path": "remote.csv"}
-    assert (bundle / "inputs/basic/remote.csv").read_bytes() == data
+    assert out["tests"][0]["inputs"]["data"] == {"path": "data.csv"}
+    assert (bundle / "inputs/test_01/data.csv").read_bytes() == data
 
 
 @pytest.mark.parametrize("inputs, message", [
-    ({"data": {"path": "input.csv"}, "again": {"url": "https://example.org/x/input.csv", "sha256": "a" * 64}},
-     "would both be input.csv"),
-    ({"data": {"url": "https://example.org/x/..", "sha256": "a" * 64}}, "cannot be named '..'"),
-    ({"data": {"url": "https://example.org/x/", "sha256": "a" * 64}}, "cannot be named ''"),
+    ({"data.csv": {"url": "https://example.org/x/raw", "sha256": "a" * 64}}, "would both be data.csv"),
+    ({"a/b": {"path": "input.csv"}}, "input 'a/b' cannot name a file"),
+    ({".hidden": {"path": "input.csv"}}, "input '.hidden' cannot name a file"),
 ])
 def test_bundle_refuses_input_paths_before_anything_is_created(repo, tmp_path, capsys, inputs, message):
     test_yaml = repo / "protocols/example-protocol/tests/basic/test.yaml"
@@ -863,7 +910,7 @@ def test_results_digest_covers_the_bundle_results_and_nothing_else(repo, tmp_pat
     results, bundle = tmp_path / "results", tmp_path / "bundle"
     tests = repo / "protocols/example-protocol/tests"
     shape(repo, results, capsys, "--bundle", str(bundle))
-    passing_results(bundle / "results")
+    passing_results(bundle / "results", ids(results))
     (bundle / "results/notes.txt").write_text("an extra file the executor left\n")
     (bundle / "work").mkdir()
     (bundle / "work/script.py").write_text("print(1)\n")
@@ -875,7 +922,7 @@ def test_results_digest_covers_the_bundle_results_and_nothing_else(repo, tmp_pat
     copy = tmp_path / "archive/run/results"
     shutil.copytree(bundle / "results", copy)
     assert archived_digest(copy) == record["results_digest"]
-    (copy / "basic/retained.csv").write_text("feature,sample_1,sample_2\nC,5,8.0\nD,10,11\n")
+    (copy / ids(results)["basic"] / "retained.csv").write_text("feature,sample_1,sample_2\nC,5,8.0\nD,10,11\n")
     assert archived_digest(copy) != record["results_digest"]
 
 
@@ -899,7 +946,7 @@ def test_results_digest_skips_symlinks_rather_than_refusing_the_run(repo, tmp_pa
     results, bundle = tmp_path / "results", tmp_path / "bundle"
     tests = repo / "protocols/example-protocol/tests"
     shape(repo, results, capsys, "--bundle", str(bundle))
-    passing_results(bundle / "results")
+    passing_results(bundle / "results", ids(results))
     expected = archived_digest(bundle / "results")      # the archive refuses symlinks outright
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -916,7 +963,7 @@ def test_results_digest_hashes_an_unreadable_file_rather_than_refusing_the_run(r
     results, bundle = tmp_path / "results", tmp_path / "bundle"
     tests = repo / "protocols/example-protocol/tests"
     shape(repo, results, capsys, "--bundle", str(bundle))
-    passing_results(bundle / "results")
+    passing_results(bundle / "results", ids(results))
     locked = bundle / "results/locked.txt"
     locked.write_text("the executor left this unreadable\n")
     locked.chmod(0)
@@ -966,8 +1013,8 @@ def test_an_abandoned_run_compares_what_was_written(repo, tmp_path, capsys):
     results, bundle = tmp_path / "results", tmp_path / "bundle"
     tests = repo / "protocols/example-protocol/tests"
     shape(repo, results, capsys, "--bundle", str(bundle))
-    passing_results(bundle / "results")
-    shutil.rmtree(bundle / "results/orientation")
+    passing_results(bundle / "results", ids(results))
+    shutil.rmtree(bundle / "results" / ids(results)["orientation"])
     executor(results, abandoned="stopped by the invoker after 30 minutes")
     assert checker.main([str(tests), str(results)]) == 3
     record = yaml.safe_load((results / "run.yaml").read_text())
@@ -983,3 +1030,160 @@ def test_abandoned_needs_a_reason(repo, tmp_path, capsys, reason):
     assert checker.main([str(tests), str(results)]) == 2
     assert "abandoned" in capsys.readouterr().err
     assert not (results / "run.yaml").exists()
+
+
+# ---------------------------------------------------------------------------
+# One result shape for every test (ADR 0021)
+# ---------------------------------------------------------------------------
+
+from scripts.models import parse_outputs  # noqa: E402
+from scripts.validate_protocol import validate_tests_dir  # noqa: E402
+
+
+@pytest.mark.parametrize("raw, message", [
+    (None, "non-empty mapping"),
+    ({}, "non-empty mapping"),
+    ({"outcome": "string"}, "reserved key 'outcome'"),
+    ({"n": "integer"}, "unknown type 'integer'"),
+    ({"n": None}, 'quote \\"null\\"'),
+    ({"n": ["number", "number"]}, "lists a type twice"),
+    ({"n": []}, "must be a type"),
+    ({"t": {"file": "tsv", "header": ["a"]}}, "'t'"),
+    ({"t": {"file": "csv", "header": []}}, "non-empty list"),
+    ({"t": {"file": "csv", "header": {"input": ""}}}, "non-empty list"),
+    ({"t": {"file": "csv"}}, "Field required"),
+])
+def test_outputs_yaml_schema(raw, message):
+    with pytest.raises(ValueError, match=message.replace("(", r"\(").replace("[", r"\[")):
+        parse_outputs(raw)
+
+
+def test_outputs_yaml_accepts_each_header_rule():
+    specs = parse_outputs({"n": ["number", "null"], "a": {"file": "csv", "header": ["id", "x"]},
+                           "b": {"file": "csv", "header": {"input": "data"}},
+                           "c": {"file": "csv", "header": "withheld"}})
+    assert specs["n"] == ["number", "null"] and specs["b"].header_input() == "data"
+
+
+def _protocol_with_tests(repo):
+    return repo / "protocols/example-protocol"
+
+
+def edit_outputs(repo, **changes):
+    path = _protocol_with_tests(repo) / "tests/outputs.yaml"
+    data = yaml.safe_load(path.read_text())
+    for k, v in changes.items():
+        if v is None:
+            data.pop(k)
+        else:
+            data[k] = v
+    write_yaml(path, data)
+
+
+def test_validator_requires_outputs_yaml(repo, tmp_path, capsys):
+    protocol = _protocol_with_tests(repo)
+    assert validate_tests_dir(protocol) == (2, [])
+    (protocol / "tests/outputs.yaml").unlink()
+    _, errors = validate_tests_dir(protocol)
+    assert errors and "outputs.yaml is missing" in errors[0]
+    assert checker.main(["--shape", str(protocol / "tests"), str(tmp_path / "r")]) == 2   # the checker refuses too
+    assert "outputs.yaml is missing" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("changes, message", [
+    ({"m": None}, "expected_outputs: 'm' is not declared"),
+    ({"retained_features": None}, "outcome 'orientation_corrected': 'retained_features' is not declared"),
+    ({"cutoff": "string"}, "'cutoff' is number, but tests/outputs.yaml declares ['string']"),
+    ({"summary": {"file": "csv", "header": "withheld"}}, "'summary' is declared a table, but the test expects mapping"),
+    ({"retained_matrix": "string"}, "'retained_matrix' is a file"),
+    ({"retained_matrix": {"file": "csv", "header": ["feature", "s1", "s2"]}},
+     "has header ['feature', 'sample_1', 'sample_2'], but tests/outputs.yaml gives ['feature', 's1', 's2']"),
+    ({"retained_matrix": {"file": "csv", "header": {"input": "counts"}}},
+     "takes its header from input 'counts', which this test does not supply as a CSV file"),
+])
+def test_validator_checks_each_test_against_outputs_yaml(repo, changes, message):
+    edit_outputs(repo, **changes)
+    _, errors = validate_tests_dir(_protocol_with_tests(repo))
+    assert any(message in e for e in errors), errors
+
+
+def test_header_from_input_must_match(repo):
+    retained = _protocol_with_tests(repo) / "tests/basic/retained.csv"
+    retained.write_text("feature,s1,s2\nC,5,8\nD,10,10\n")
+    _, errors = validate_tests_dir(_protocol_with_tests(repo))
+    assert any("but input 'data' gives ['feature', 'sample_1', 'sample_2']" in e for e in errors), errors
+    edit_outputs(repo, retained_matrix={"file": "csv", "header": "withheld"})
+    assert validate_tests_dir(_protocol_with_tests(repo)) == (2, [])
+
+
+def test_exact_tests_need_completed_and_an_observation(repo, tmp_path, capsys):
+    results = tmp_path / "results"
+    tests = repo / "protocols/example-protocol/tests"
+    shape(repo, results, capsys)
+    executor(results)
+    passing_results(results)
+    basic = yaml.safe_load((results / "basic/result.yaml").read_text())
+    write_yaml(results / "basic/result.yaml", {"outcome": "refused", "observation": "Looked wrong."})
+    assert check_variant(tests, results, "--test", "basic") == 1
+    assert "expected 'completed'" in capsys.readouterr().out
+    write_yaml(results / "basic/result.yaml", {k: v for k, v in basic.items() if k != "observation"})
+    assert check_variant(tests, results, "--test", "basic") == 1
+    assert "observation: missing" in capsys.readouterr().out
+    write_yaml(results / "basic/result.yaml", {k: v for k, v in basic.items() if k != "outcome"})
+    assert check_variant(tests, results, "--test", "basic") == 1
+    assert "outcome: None is not one of" in capsys.readouterr().out
+
+
+def test_any_outcome_of_the_reported_kind_may_match(repo, tmp_path, capsys):
+    tests = repo / "protocols/example-protocol/tests"
+    t = yaml.safe_load((tests / "orientation/test.yaml").read_text())
+    t["evaluation"]["accepted_outcomes"].append(
+        {"label": "refused_for_theta", "outcome": "refused", "expected_absent": ["removed_features"],
+         "expected_reason": "theta"})
+    write_yaml(tests / "orientation/test.yaml", t)
+    results = tmp_path / "results"
+    shape(repo, results, capsys)
+    executor(results)
+    write_yaml(results / "orientation/result.yaml", {"outcome": "refused", "observation": "theta is out of range."})
+    assert check_variant(tests, results, "--test", "orientation") == 0
+    assert yaml.safe_load((results / "run.yaml").read_text())["tests"][0]["outcome"] == "refused_for_theta"
+    write_yaml(results / "orientation/result.yaml", {"outcome": "refused", "observation": "Something else."})
+    assert check_variant(tests, results, "--test", "orientation") == 1
+    out = capsys.readouterr().out
+    assert "[refused_for_orientation] observation: does not contain 'column'" in out
+    assert "[refused_for_theta] observation: does not contain 'theta'" in out
+    # a kind this test does not accept
+    t["evaluation"]["accepted_outcomes"] = [o for o in t["evaluation"]["accepted_outcomes"] if o["outcome"] == "refused"]
+    write_yaml(tests / "orientation/test.yaml", t)
+    results = tmp_path / "results2"
+    shape(repo, results, capsys)
+    executor(results)
+    passing_results(results)
+    assert checker.main(["--test", "orientation", str(tests), str(results)]) == 1
+    assert "this test accepts only ['refused']" in capsys.readouterr().out
+
+
+def test_bundle_of_one_test_leaves_the_others_not_run(repo, tmp_path, capsys):
+    results, bundle = tmp_path / "results", tmp_path / "bundle"
+    tests = repo / "protocols/example-protocol/tests"
+    shape(repo, results, capsys, "--test", "basic", "--bundle", str(bundle))
+    assert yaml.safe_load((results / "source.yaml").read_text())["tests"] == {"test_01": "basic"}
+    passing_results(bundle / "results", {"basic": "test_01", "orientation": "unused"})
+    shutil.rmtree(bundle / "results/unused")
+    executor(results)
+    assert checker.main([str(tests), str(results)]) == 3
+    record = yaml.safe_load((results / "run.yaml").read_text())
+    assert record["tests"] == [{"name": "basic", "id": "test_01", "result": "pass"},
+                               {"name": "orientation", "result": "not_run"}]
+
+
+def test_a_bundle_shaped_before_0_5_0_is_refused(repo, tmp_path, capsys):
+    results, bundle = tmp_path / "results", tmp_path / "bundle"
+    tests = repo / "protocols/example-protocol/tests"
+    shape(repo, results, capsys, "--bundle", str(bundle))
+    source = yaml.safe_load((results / "source.yaml").read_text())
+    del source["tests"]
+    write_yaml(results / "source.yaml", source)
+    executor(results)
+    assert checker.main([str(tests), str(results)]) == 2
+    assert "before 0.5.0" in capsys.readouterr().err

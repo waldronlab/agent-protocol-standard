@@ -1,7 +1,7 @@
 ---
 name: validate-protocol
 description: Run the standard's validator on a protocol, fix what is mechanically wrong, and state the judgement calls that remain without guessing at them
-version: 0.1.0
+version: 0.1.1
 category: protocols
 author: waldronlab
 tags: [protocol, validation, conformance, frontmatter, history]
@@ -147,11 +147,13 @@ which conditions are *must* or *should*, and what a step does are the author's.
 | `'tests' exists but is not a directory` | judgement | A file named `tests` sits where the directory belongs. |
 | `tests/X/test.yaml: failed to parse YAML` / `document is not a mapping` | mechanical if the repair is quoting or re-indenting and the visible text stays the same; else judgement | Same rule as the frontmatter parse error. |
 | `tests/X/test.yaml: 'name' is 'A' but the directory is 'B'` / `'name' must be lower-case words joined by - or _` | mechanical if the directory name is valid; else judgement | Set `name` to the directory name. |
-| `only test directories belong directly under tests/` | mechanical if a test's `test.yaml` names the stray file by path; else judgement | Move it into that test's directory. Never delete it. |
+| `only test directories and outputs.yaml belong directly under tests/` | mechanical if a test's `test.yaml` names the stray file by path; else judgement | Move it into that test's directory. Never delete it. |
+| `tests/outputs.yaml is missing` / any `outputs.yaml:` message / `is not declared in tests/outputs.yaml` / `but tests/outputs.yaml declares` / `has header ..., but ... gives` / `takes its header from input` | judgement | The output schema and the tests disagree, or the schema is missing (ADR 0021). Which one is right is a statement about the protocol's outputs. Quote the message and stop. |
+| `has no 'label'; since ADR 0021` | judgement | A test in the format before checker 0.5.0. Converting it means choosing each outcome's kind, `completed` or `refused`. Quote the message and stop. |
 | `names 'X', which does not exist in tests/Y/` | judgement | The file is missing or the path is wrong. |
 | `no test.yaml; every directory under tests/ is a test` / `tests/ exists but contains no tests` | judgement | Remove the directory or write the test. |
 | `unsupported value of type date` or `datetime` | mechanical | Quote the text exactly as written in the file so YAML reads it as a string. |
-| Any other `test.yaml` schema message: `missing required field`, `needs evidence`, `a test that checks nothing is invalid`, `must be a CSV table`, `may not use the reserved key`, `'expected_warning' must not be blank`, `a file is either {path} or {url, sha256}`, `'header' is only allowed on`, `mode 'diagnostic' puts expectations under each accepted outcome` | judgement | Each is a statement about what the test expects. Quote the message and stop. |
+| Any other `test.yaml` schema message: `missing required field`, `needs evidence`, `a test that checks nothing is invalid`, `must be a CSV table`, `may not use the reserved key`, `'expected_warning' must not be blank`, `a file is either {path} or {url, sha256}`, `header rule is declared once, in tests/outputs.yaml`, `is a refusal, which produces none of the protocol's outputs`, `'expected_reason' must not be blank`, `mode 'diagnostic' puts expectations under each accepted outcome` | judgement | Each is a statement about what the test expects. Quote the message and stop. |
 
 ### 4. Apply the mechanical fixes
 
@@ -182,7 +184,7 @@ failed are listed by name at the end, without fixes; the user asked about one pr
 4. The validator's final run, verbatim, so the reader can see what is still reported.
 5. A closing line naming this skill and its version:
 
-   > 🛠️ Skill executed: `validate-protocol` v`0.1.0` (`waldronlab/agent-protocol-standard`)
+   > 🛠️ Skill executed: `validate-protocol` v`0.1.1` (`waldronlab/agent-protocol-standard`)
 
 ## Notes
 

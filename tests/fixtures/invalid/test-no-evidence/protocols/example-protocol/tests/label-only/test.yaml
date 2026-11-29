@@ -4,4 +4,5 @@ inputs: {theta: 0.5}
 evaluation:
   mode: diagnostic
   accepted_outcomes:
-    - outcome: refused
+    - label: refused_for_theta
+      outcome: refused
