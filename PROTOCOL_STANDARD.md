@@ -466,9 +466,10 @@ remote expected files in the results directory.
 
 The executor performs the protocol in any language and writes its results, one subdirectory per
 test named after the test's ID, each holding `result.yaml` and any output files. With a bundle they
-go in `<bundle>/results/<ID>/`, and the executor needs nothing outside the bundle. Without one the
-ID is the test's name. Without one they go in
-the **results directory**. The results directory must be empty when `--shape` writes
+go in `<bundle>/results/<ID>/`, and the executor needs nothing outside the bundle. Without one
+they go in the **results directory**, the ID is the test's name, and inputs are read from the
+test directories beside `test.yaml`. A run without a bundle is therefore not blind; a run offered
+as evidence uses a bundle. The results directory must be empty when `--shape` writes
 `source.yaml` into it, so a run can never be checked against a previous run's files, and it must
 lie outside the protocol directory, whose digest it would otherwise change. The checker refuses
 both. The executor does not read `expected_outputs` itself.

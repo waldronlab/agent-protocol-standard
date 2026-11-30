@@ -7,7 +7,9 @@
         is attributed to. With --bundle, also write everything the executor may
         see into BUNDLE_DIR: protocol.md, the protocols it uses, each test's
         inputs under an opaque test ID, and the shape. The executor then writes
-        its results into BUNDLE_DIR/results/<test ID>.
+        its results into BUNDLE_DIR/results/<test ID>. Without --bundle the
+        shape names each test's directory in the checkout, so the run is not
+        blind; use a bundle for any run offered as evidence.
 
     check_test_result.py TESTS_DIR RESULTS_DIR [--test NAME]
         Compare each test's result.yaml against the test, write
