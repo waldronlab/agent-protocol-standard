@@ -571,13 +571,15 @@ The keys the checker writes itself, `run_record`, `protocol`, `version`, `reposi
 rather than silently overridden. `run_record` is incremented when a defined key changes meaning;
 adding a key does not change the meaning of the others.
 
-Where run records are kept is not yet defined (issue #44). Attach the record to the pull request or
-issue it is relevant to.
+Run records are archived in
+[waldronlab/agent-protocol-runs](https://github.com/waldronlab/agent-protocol-runs), submitted by
+pull request. Its README defines the layout of an archived run and the audit that accompanies it.
+Link the archived run from the pull request or issue it is relevant to.
 
 A reviewer who has run the tests may record a `verified-with-benchmark` review (see Review Statuses
 above), citing the run record in Notes. That is a judgement by a named person, made once; it is not
-made automatically and not made per run. A run with failures is reported where the record is
-attached, with the failing comparisons. Which of the executor, its environment, the protocol, or
+made automatically and not made per run. A run with failures is reported in that pull request or
+issue, with the failing comparisons. Which of the executor, its environment, the protocol, or
 the test is at fault is found out, not assumed: an agent can execute a correct protocol wrongly,
 and measuring how often is what the tests are for.
 

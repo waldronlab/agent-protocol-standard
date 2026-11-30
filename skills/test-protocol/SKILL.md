@@ -231,8 +231,9 @@ what you wrote, then the language you used.
 2. For each test, what the executor said it did, from its reply, and where its `result.yaml`
    is. The reply is not evidence; where it disagrees with the checker's report, say so.
 3. The checker's report, verbatim.
-4. The contents of `run.yaml`, so the person can attach it to the pull request or issue it
-   belongs to. A run is not a review; do not add anything to `protocol.md`.
+4. The contents of `run.yaml`, so the person can submit the run to
+   `waldronlab/agent-protocol-runs` and link it from the pull request or issue it belongs to.
+   A run is not a review; do not add anything to `protocol.md`.
 5. On failures, no verdict on whose fault it is and no second attempt. Say which comparisons
    failed and what the executor observed; whether the executor, the environment, the protocol,
    or the test is wrong is found out afterwards.
@@ -249,7 +250,7 @@ what you wrote, then the language you used.
   record `isolation: container` with `isolation_method`.
 - This skill tests execution, not conformance. Whether `protocol.md` conforms to the standard is
   the validator's job (`scripts/validate_protocol.py`).
-- Where run records are kept is not yet defined (`waldronlab/agent-protocol-standard#44`).
-  Until it is, the record travels with the pull request or issue it is relevant to.
+- Run records are archived in `waldronlab/agent-protocol-runs`, submitted by pull request. Its
+  README defines the layout of an archived run.
 - The skill is language-agnostic. Perform the protocol in whatever language suits it; only
   `result.yaml` and the CSV files have a fixed form.
