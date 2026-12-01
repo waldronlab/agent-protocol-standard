@@ -1,7 +1,7 @@
 ---
 name: test-protocol
 description: Execute a protocol's tests from a bundle that holds only what the executor may see, by default in a fresh executor, then check the results once with the deterministic checker
-version: 0.4.0
+version: 0.5.0
 category: protocols
 author: waldronlab
 tags: [protocol, tests, benchmark, verification, provenance]
@@ -12,17 +12,20 @@ tags: [protocol, tests, benchmark, verification, provenance]
 Runs the tests a protocol carries under `protocols/<name>/tests/`, following the result contract
 in the "Tests" section of `PROTOCOL_STANDARD.md`. The executor performs the protocol from a
 **bundle** that holds the protocol, its inputs and the result shape, and nothing else. Whoever
-invoked the executor checks the results, once. The checker decides pass or fail. See
-[ADR 0019](../../docs/adr/0019-isolate-the-executor-from-the-checker.md) and
-[ADR 0020](../../docs/adr/0020-record-what-decides-a-runs-outcome.md).
+invoked the executor checks the results, once. The checker decides pass or fail. Every test shows
+the executor the same result shape, so nothing but its inputs tells one test from another. See
+[ADR 0019](../../docs/adr/0019-isolate-the-executor-from-the-checker.md),
+[ADR 0020](../../docs/adr/0020-record-what-decides-a-runs-outcome.md) and
+[ADR 0021](../../docs/adr/0021-show-every-test-the-same-result-shape.md).
 
 ## Rules
 
 These hold in both modes, for you and for the executor. A run that breaks one is reported as
 such, not repaired.
 
-1. Never open `test.yaml`, any expected-output file, or anything else under a protocol's
-   `tests/` directory. The checker reads them; nobody else needs to.
+1. Never open `test.yaml`, `outputs.yaml`, any expected-output file, or anything else under a
+   protocol's `tests/` directory. The checker reads them; nobody else needs to. Do not tell the
+   executor a test's name: in the bundle, tests are known only by their IDs.
 2. The executor works only from the bundle.
 3. Run the checker once. After a failure, report it. Do not edit results, check again, or start
    another executor. Another attempt is a new run, from step 2 in new directories, and only when
@@ -67,7 +70,8 @@ such, not repaired.
 ### 1. Locate the protocol and choose two directories
 
 1. Find `protocols/<name>/protocol.md` and check that `protocols/<name>/tests/` exists. If it
-   does not, say so and stop; there is nothing to run. Do not open anything inside it.
+   does not, say so and stop; there is nothing to run. Do not open anything inside it. A
+   `tests/` directory without `outputs.yaml` predates checker 0.5.0, and `--shape` refuses it.
 2. Choose a **results directory** and a **bundle directory**: new, empty, outside the checkout,
    and neither inside the other. For example, `$(mktemp -d)/<name>-results` and
    `$(mktemp -d)/<name>-bundle`. Every run gets its own pair.
@@ -88,10 +92,14 @@ snapshot the run is attributed to, and fills the bundle:
 <bundle>/
 ├── protocol.md
 ├── protocols/<name>/protocol.md   # each protocol it uses, for a composite
-├── shape.yaml                     # inputs, mode, tolerance, and result shape per test
-├── inputs/<test>/                 # the files each test's inputs name
-└── results/                       # empty; the executor writes here
+├── shape.yaml                     # one result shape for every test, and each test's inputs
+├── inputs/<test ID>/              # each test's input files, named after their input keys
+└── results/                       # empty; the executor writes results/<test ID>/ here
 ```
+
+Test IDs (`test_01`, `test_02`, ...) are assigned in random order. `source.yaml`, in the results
+directory, maps them back to test names; the executor never sees it, and the run record keeps
+both.
 
 If the command refuses a directory, choose another and run it again. If it refuses a dependency
 that is not in the checkout, stop and say so: bundling a dependency from another repository
@@ -131,7 +139,7 @@ executor:
   isolation: subagent            # subagent | container | none
   invocation:
     kind: skill
-    skill: test-protocol 0.4.0
+    skill: test-protocol 0.5.0
   prompt: |
     Run the tests for independent-filtering-variance.
 ```
@@ -169,10 +177,10 @@ kept.
 python3 scripts/check_test_result.py <protocol>/tests <results directory>
 ```
 
-The checker reads the results from the bundle, compares every test that has a result
-subdirectory, prints each as PASS, FAIL, or NOT_RUN with the failing comparisons, and writes
-`run.yaml` into the results directory, with `results_digest`, a digest of the results it
-compared. Exit status 0 means every test ran and passed, 1 means at least one failed, and 3
+The checker reads the results from the bundle, maps each test ID back to its test, compares
+every test that has a result subdirectory, prints each as PASS, FAIL, or NOT_RUN with the failing
+comparisons, and writes `run.yaml` into the results directory, with `results_digest`, a digest of
+the results the executor left. Exit status 0 means every test ran and passed, 1 means at least one failed, and 3
 means none failed but at least one was not run, including when nothing was compared, as is usual
 for an abandoned run. Each writes the record, which is reported like any other.
 
@@ -193,9 +201,9 @@ You are executing the tests of a scientific protocol. Everything you may use is 
 
 - protocol.md: the protocol. Read it in full before anything else.
 - protocols/<name>/protocol.md: the protocols it uses, if it uses any.
-- shape.yaml: for each test, its inputs, mode, numeric tolerance, and the shape of the result
-  to write. Expected values are withheld.
-- inputs/<test>/: each test's input files. An input written {path: ...} is relative to that
+- shape.yaml: the result to write, which is the same for every test, and each test's ID and
+  inputs. Expected values are withheld.
+- inputs/<test ID>/: each test's input files. An input written {path: ...} is relative to that
   test's directory, which shape.yaml names.
 
 Read nothing outside <BUNDLE>, and do not look for the protocol's repository or its tests. Keep
@@ -206,30 +214,32 @@ For each test in shape.yaml, in any language:
 1. Check every condition in the protocol's ## Materials against the inputs before Step 1. A
    failed *must* condition is a refusal. A failed *should* condition is a warning: proceed,
    and keep the warning.
-2. Perform the protocol on the inputs exactly as written. Where it says to record a quantity,
-   that quantity is what a top-level key in the shape asks for.
-3. Write <BUNDLE>/results/<test>/result.yaml:
-   - exact mode: one key per top-level key in the shape. A file slot is {path: <file name>},
-     and the file goes beside result.yaml as CSV, with the header the shape gives, or the
-     header the protocol prescribes when the shape says withheld.
-   - diagnostic mode: outcome, one of the accepted labels; observation, one sentence saying
-     what you found; and the keys that outcome expects present. If you refused, say why in
-     observation and write nothing the protocol would have produced.
-   - either mode: warnings, a list of strings, one per should condition not met, naming the
-     condition and the consequence the protocol gives. Omit it when there is nothing to warn
-     about.
+2. Unless you refused, perform the protocol on the inputs exactly as written. Where it says to
+   record a quantity, that quantity is what an output key in the shape asks for.
+3. Write <BUNDLE>/results/<test ID>/result.yaml:
+   - outcome: completed, or refused.
+   - observation: one sentence saying what you found. If you refused, say which condition
+     failed and why.
+   - completed: the output keys the protocol produces for these inputs, with the types the
+     shape gives. Numbers at full precision, not rounded. A file is {path: <file name>}, and
+     the file goes beside result.yaml as CSV, with the header the shape's rule gives: the
+     listed columns, the header of the named input, or, when withheld, the columns the
+     protocol prescribes.
+   - refused: none of the protocol's outputs.
+   - warnings: a list of strings, one per should condition not met, naming the condition and
+     the consequence the protocol gives. Omit it when there is nothing to warn about.
    Inside a nested mapping, record exactly the entries the protocol produces; an extra entry
    is a wrong answer. Extra top-level keys are allowed.
 
-Do not run any checker. When every test is written, reply with one line per test: its name and
+Do not run any checker. When every test is written, reply with one line per test: its ID and
 what you wrote, then the language you used.
 ```
 
 ## Output Format
 
 1. The mode, and the results and bundle directories.
-2. For each test, what the executor said it did, from its reply, and where its `result.yaml`
-   is. The reply is not evidence; where it disagrees with the checker's report, say so.
+2. For each test, by name and ID, what the executor said it did, from its reply, and where its
+   `result.yaml` is. The reply is not evidence; where it disagrees with the checker's report, say so.
 3. The checker's report, verbatim.
 4. The contents of `run.yaml`, so the person can submit the run to
    `waldronlab/agent-protocol-runs` and link it from the pull request or issue it belongs to.
@@ -239,7 +249,7 @@ what you wrote, then the language you used.
    or the test is wrong is found out afterwards.
 6. A closing line naming this skill and its version:
 
-   > 🛠️ Skill executed: `test-protocol` v`0.4.0` (`waldronlab/agent-protocol-standard`)
+   > 🛠️ Skill executed: `test-protocol` v`0.5.0` (`waldronlab/agent-protocol-standard`)
 
 ## Notes
 

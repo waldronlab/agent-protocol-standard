@@ -1,7 +1,7 @@
 ---
 name: create-protocol
 description: Scaffold a new protocol from the standard's template, fill its frontmatter from the current schema, ask the two citation questions separately, write Materials and Steps, and validate before reporting
-version: 0.1.0
+version: 0.1.1
 category: protocols
 author: waldronlab
 tags: [protocol, authoring, scaffold, frontmatter, citation, validation]
@@ -129,8 +129,10 @@ or delete it, then delete the marker. Note each deletion for the report. An item
 - the `## Notes` section: keep it when there are caveats, compute requirements, or
   troubleshooting to record; otherwise delete the whole section.
 - `tests/`: keep the directory only when the user supplies a real test, that is known inputs and
-  the outputs a correct execution produces. Rewrite `test.yaml` and the data files to match. The
-  example test is for a different protocol and never ships as is. Otherwise delete `tests/`.
+  the outputs a correct execution produces. Rewrite `test.yaml`, the data files, and
+  `tests/outputs.yaml`, which declares every output key the protocol produces and its type, to
+  match. The example test is for a different protocol and never ships as is. Otherwise delete
+  `tests/`.
 
 Finish by searching again; the string must not appear anywhere under `protocols/<name>/`. Also
 confirm no template comment such as `# Replace every value below` survives.
@@ -161,7 +163,7 @@ is one such call. Do not report done while a fixable error remains.
 6. The validator's final run, verbatim.
 7. A closing line naming this skill and its version:
 
-   > 🛠️ Skill executed: `create-protocol` v`0.1.0` (`waldronlab/agent-protocol-standard`)
+   > 🛠️ Skill executed: `create-protocol` v`0.1.1` (`waldronlab/agent-protocol-standard`)
 
 ## Notes
 

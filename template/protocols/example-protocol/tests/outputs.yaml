@@ -1,0 +1,7 @@
+# Required when tests/ exists. Every output key the protocol produces, with its type, declared once
+# for all its tests (ADR 0021). Every test is shown this same schema. Types: number, string,
+# boolean, null, list, mapping; a list of types allows any of them, e.g. [number, "null"].
+# A table is {file: csv, header: ...}, where header is a fixed list of column names, {input: <key>}
+# for the header of that input table, or withheld when the protocol prescribes the columns.
+n_retained: number
+retained: {file: csv, header: {input: data}}
