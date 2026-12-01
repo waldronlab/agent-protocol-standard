@@ -4,6 +4,7 @@ inputs: {theta: 0.5}
 evaluation:
   mode: diagnostic
   accepted_outcomes:
-    - outcome: warned
+    - label: warned
+      outcome: completed
       expected_outputs: {n: 1}
       expected_warning: "   "

@@ -1,1 +1,1 @@
-only test directories belong directly under tests/
+only test directories and outputs.yaml belong directly under tests/

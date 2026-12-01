@@ -10,6 +10,6 @@ inputs:                            # everything the executor is given
 expected_outputs:                  # what a correct execution produces; values are withheld from the executor
   n_retained: 2
   retained: {path: expected.csv}   # a CSV table, compared row by row
-evaluation:
+evaluation:                        # read by the checker only, never shown to the executor
   mode: exact                      # exact | diagnostic
   numeric_tolerance: 0

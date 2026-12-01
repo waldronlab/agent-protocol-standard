@@ -302,12 +302,14 @@ These rules are enforced by `scripts/validate_protocol.py`, which runs on every 
 ## Tests
 
 A protocol may carry tests: known inputs with the outputs a correct execution produces. Tests are
-optional. When present they live beside the protocol, one directory per test:
+optional. When present they live beside the protocol, one directory per test, with the protocol's
+output schema beside them:
 
 ```text
 protocols/<name>/
 ├── protocol.md
 └── tests/
+    ├── outputs.yaml         # every output key and its type, once for all tests
     └── <test-name>/
         ├── test.yaml
         ├── input.csv        # local data referenced from test.yaml
@@ -333,7 +335,7 @@ expected_outputs:                   # what a correct execution produces
     E: 48
   removed_features: [A, B]
   retained_matrix: {path: retained.csv}   # a file, compared as a table
-evaluation:
+evaluation:                         # read by the checker only
   mode: exact                       # exact | diagnostic
   numeric_tolerance: 1.0e-12        # optional, default 0
 ```
@@ -343,7 +345,7 @@ evaluation:
 *   `inputs`: (Mapping) Parameter values and data files. Keys are the protocol's own parameter
     names where it has them.
 *   `expected_outputs`: (Mapping) Values and files a correct execution produces. Keys are the
-    quantities the protocol says to record.
+    quantities the protocol says to record, each declared in `outputs.yaml`.
 *   `evaluation`: (Mapping) `mode` is required. `numeric_tolerance` is an absolute tolerance applied
     to every numeric comparison, default `0`.
 
@@ -352,59 +354,97 @@ directory with no `..`, or `{url: <https URL>, sha256: <hex digest>}`. A file is
 value of `inputs` or `expected_outputs`; a file inside a nested mapping or list is rejected. Any
 other string is a literal value, so `data: input.csv` is the string `input.csv`, not a file. The remote form is for
 data too large to commit; the digest is verified after download and a mismatch fails the test. Keep
-local files small. A table slot in `expected_outputs` may add `header: withheld` when the column
-set is itself part of the answer, as in a test that selects columns; the executor then names the
-columns as the protocol directs and the checker compares the header as it compares everything
-else. The default is to show the header in the result shape.
+local files small. A table's header rule is declared in `outputs.yaml`, not on the file slot.
+
+### `outputs.yaml`
+
+Every output key the protocol produces, with its type, declared once for all of its tests
+(ADR 0021). Every test shows the executor this same schema, so the shape of the result never
+identifies the test.
+
+```yaml
+n_samples: [number, mapping]                     # a list allows any of these types
+n_detected: mapping
+cutoff: [number, "null"]
+removed_features: list
+filtered_table: {file: csv, header: {input: data}}
+result: {file: csv, header: [sample_id, shannon]}
+```
+
+*   **Types** are `number`, `string`, `boolean`, `null`, `list` and `mapping`. Quote `"null"`. A
+    key may allow more than one type, because a protocol's outputs can differ in type with its
+    parameters, such as a count that becomes a mapping per dataset.
+*   **A table** is `{file: csv, header: <rule>}`. The header is a fixed list of column names;
+    `{input: <key>}`, the header of that input table; or `withheld`, when the protocol prescribes
+    the columns and naming them would give an answer away, as in a test that selects columns.
+*   The keys `outcome`, `observation` and `warnings` are reserved and may not be declared.
+
+The validator refuses a `tests/` directory without `outputs.yaml`, and checks every test against
+it: each key in `expected_outputs` or `expected_absent` is declared, each expected value has a
+declared type, a file is expected exactly where a table is declared, and each local expected
+table's header follows its rule. A test that takes a header from an input must supply that input as
+a CSV file. Keys that no test checks may still be declared.
 
 ### Evaluation modes
 
-**`exact`**: every entry in `expected_outputs` must be present in the result and match.
-`expected_outputs` must have at least one entry; a test that checks nothing is invalid.
+Every result reports one of two outcome kinds, `completed` or `refused` (ADR 0021). The mode, the
+accepted outcomes and their evidence stay in `test.yaml`, which only the checker reads.
+
+**`exact`**: the input meets the protocol's conditions. The result must report `completed`, and
+every entry in `expected_outputs` must be present in the result and match. `expected_outputs`
+must have at least one entry; a test that checks nothing is invalid.
 
 **`diagnostic`**: the input fails a condition in Materials, and the test checks what the
 executor does about it. `evaluation.accepted_outcomes` lists the outcomes that count as correct.
-The top-level `expected_outputs` is omitted; each outcome carries its own evidence instead, at
-least one of:
+Each has a `label`, the protocol's name for it, recorded in the run record and never shown to the
+executor, and an `outcome`, the kind the executor must report. The top-level `expected_outputs` is
+omitted; each outcome carries its own evidence instead, at least one of:
 
-*   `expected_outputs`, compared as in `exact` mode when the executor reports that outcome;
+*   `expected_outputs`, compared as in `exact` mode;
 *   `expected_absent`, keys that must not appear in the result. This is how a refusal is checked:
-    an executor that refused did not produce the protocol's outputs.
+    an executor that refused did not produce the protocol's outputs. A `refused` outcome carries
+    `expected_absent` and no `expected_outputs`.
 
-An outcome with neither, or with both empty, is invalid, because a label alone is the executor's
+An outcome with neither, or with both empty, is invalid, because the kind alone is the executor's
 word. An outcome may add `expected_warning`, a phrase that must appear, case-insensitively, in
 one of the executor's `warnings`. This is how a **should** condition in Materials is checked: the
-executor proceeded, produced the outputs, and said what was wrong with the input. A warning is
-also the executor's word, so it accompanies evidence rather than replacing it. The keys
-`outcome`, `observation`, and `warnings` are reserved for the executor's report and may appear in
-neither `expected_outputs` nor `expected_absent`; the validator rejects a test that uses them.
+executor proceeded, produced the outputs, and said what was wrong with the input. It may add
+`expected_reason`, a phrase that must appear, case-insensitively, in `observation`. This checks
+that a refusal was for the right reason, without telling the executor the reason. A warning and a
+reason are also the executor's word, so they accompany evidence rather than replacing it. Labels
+are unique within a test. When several accepted outcomes share the reported kind, the test passes
+if any of them matches, and the run record names the one that did. A correction, such as
+transposing a table given in the wrong orientation, is a `completed` outcome told apart by its
+evidence. The keys `outcome`, `observation`, and `warnings` are reserved for the executor's report
+and may appear in neither `expected_outputs` nor `expected_absent`; the validator rejects a test
+that uses them.
 
 ```yaml
 evaluation:
   mode: diagnostic
   accepted_outcomes:
-    - outcome: orientation_corrected
+    - label: orientation_corrected
+      outcome: completed
       expected_outputs:
         removed_features: [A, B]
         retained_features: [C, D, E]
       expected_warning: orientation
-    - outcome: refused_for_orientation
+    - label: refused_for_orientation
+      outcome: refused
       expected_absent: [removed_features, retained_features, retained_matrix]
+      expected_reason: orientation
 ```
 
 ### The result contract
 
-An executor, human or agent, is given `inputs`, the **result shape**, and, unless the run is
-deliberately unguided (`invocation.kind: unguided` in the run record), `protocol.md`. The result
-shape is the top-level keys of `expected_outputs` with every value withheld, each file slot with
-its format and, for a table, its header row in order unless the slot says `header: withheld`, the
-evaluation mode, and in `diagnostic`
-mode the outcome labels with the keys each one expects present or absent. Top-level keys are the
-quantities the protocol says to record and are fixed by it. The keys of any nested mapping are
-data, such as feature identifiers, and are withheld: the shape shows a nested mapping as
-`{<key>: <type>}`, because its membership can itself be the answer. Data rows and scalar values
-are never included. `scripts/check_test_result.py --shape <tests directory> <results directory>`
-prints the shape of every test, or of one with `--test <name>`. A remote input is downloaded
+An executor, human or agent, is given each test's `inputs`, the **result shape**, and, unless the
+run is deliberately unguided (`invocation.kind: unguided` in the run record), `protocol.md`. The
+result shape is the same for every test of a protocol (ADR 0021): `outcome: completed | refused`,
+`observation`, `warnings`, and the output keys and types from `outputs.yaml`. A test's name,
+description, mode, `numeric_tolerance`, accepted outcomes and expected values are never shown, so
+only the inputs differ between tests. The executor writes numbers at full precision.
+`scripts/check_test_result.py --shape <tests directory> <results directory>` prints the shape and
+each test's inputs, for every test or for one with `--test <name>`. A remote input is downloaded
 then, verified against its digest, and handed to the executor as a local path, so nothing runs on
 unverified bytes. The command also writes `source.yaml` into the results directory: the commit the checkout is at, whether the protocol directory has uncommitted
 changes, and a digest of `protocol.md` and the tests directory. That is the snapshot the run is
@@ -413,33 +453,42 @@ attributed to. It is taken before execution because the checkout can move afterw
 With `--bundle <bundle directory>`, `--shape` also copies everything the executor may see into a
 **bundle** (ADR 0019): `protocol.md`, the `protocol.md` of every protocol it uses, transitively, the
 files each test's inputs name, and the shape as `shape.yaml`, with input paths relative to each
-test's directory in the bundle. Nothing else is copied: no `test.yaml`, no expected file, and no
-dependency's tests. A dependency is copied from the checkout, found at
+test's directory in the bundle. Nothing else is copied: no `test.yaml`, no `outputs.yaml` beyond
+what the shape shows, no expected file, and no dependency's tests. In the bundle each test has an
+opaque ID, `test_01`, `test_02` and so on, assigned in random order, and each input file is named
+after its input key with the original extension, such as `data.csv`, so neither the author's test
+names nor file names reach the executor. `source.yaml` maps the IDs to the test names; the
+executor never sees it. A dependency is copied from the checkout, found at
 `<protocols directory>/<name>/protocol.md` with the pinned version; one that is not there cannot be
 bundled until cross-repository resolution is defined (issue #55). The bundle must be new, outside
 the checkout, and neither inside the results directory nor containing it, since `--shape` caches
 remote expected files in the results directory.
 
 The executor performs the protocol in any language and writes its results, one subdirectory per
-test named after the test, each holding `result.yaml` and any output files. With a bundle they go
-in `<bundle>/results/`, and the executor needs nothing outside the bundle. Without one they go in
-the **results directory**. The results directory must be empty when `--shape` writes
+test named after the test's ID, each holding `result.yaml` and any output files. With a bundle they
+go in `<bundle>/results/<ID>/`, and the executor needs nothing outside the bundle. Without one
+they go in the **results directory**, the ID is the test's name, and inputs are read from the
+test directories beside `test.yaml`. A run without a bundle is therefore not blind; a run offered
+as evidence uses a bundle. The results directory must be empty when `--shape` writes
 `source.yaml` into it, so a run can never be checked against a previous run's files, and it must
 lie outside the protocol directory, whose digest it would otherwise change. The checker refuses
 both. The executor does not read `expected_outputs` itself.
 
-*   In `exact` mode, `result.yaml` has one key per key of `expected_outputs`. A file slot is filled
-    with `{path: <file in that test's result subdirectory>}`.
-*   In `diagnostic` mode, `result.yaml` has `outcome`, one of the accepted outcomes, and
-    `observation`, one sentence saying what was found. If that outcome carries `expected_outputs`,
-    their keys follow.
-*   In either mode, `result.yaml` may have `warnings`, a list of strings, one per warning the
-    executor gave because a **should** condition in Materials was not met. It is required when an
-    outcome carries `expected_warning`.
+*   `result.yaml` has `outcome`, `completed` or `refused`, and `observation`, one sentence saying
+    what was found.
+*   A completed result has the output keys the protocol produces for that input. A file slot is
+    filled with `{path: <file in that test's result subdirectory>}`, and a table's header follows
+    its rule in `outputs.yaml`. Inside a nested mapping, such as one keyed by feature, the entries
+    are exactly those the protocol produces.
+*   A refused result says why in `observation` and has none of the protocol's outputs.
+*   `result.yaml` may have `warnings`, a list of strings, one per warning the executor gave because
+    a **should** condition in Materials was not met. It is required when an outcome carries
+    `expected_warning`.
 
 `scripts/check_test_result.py <tests directory> <results directory>` compares every test that has a
 result subdirectory, or one with `--test <name>`, and is the only thing that decides pass or fail. A
-test with no result subdirectory is reported as not run, which is neither pass nor fail. A run is
+test with no result subdirectory, or one that `--shape` did not bundle, is reported as not run,
+which is neither pass nor fail. A run is
 checked **once**: the checker refuses a results directory that already holds `run.yaml`, because a
 failure message names the expected value, and a result corrected after reading one is no longer a
 blind execution. A failed run is reported as it stands; another attempt is a new run, from
@@ -492,16 +541,18 @@ executor:
   isolation: subagent           # subagent | container | none
   invocation:                   # how the protocol reached the agent
     kind: skill                 # skill | in-context | unguided
-    skill: test-protocol 0.4.0  # name and version, for kind: skill
+    skill: test-protocol 0.5.0  # name and version, for kind: skill
   prompt: |                     # verbatim text that started the run
     Run the tests for independent-filtering-variance.
-checker: check_test_result.py 0.4.0
+checker: check_test_result.py 0.5.0
 tests:
   - name: variance_rows
+    id: test_02                 # the test's directory in the bundle, when there was one
     result: pass                # pass | fail | not_run (no result subdirectory)
   - name: mean_columns
+    id: test_01
     result: pass
-    outcome: orientation_corrected   # diagnostic mode only
+    outcome: orientation_corrected   # diagnostic mode only: the label of the outcome that matched
 ```
 
 The executor writes `executor.yaml` at the top of the results directory before invoking the checker,
@@ -581,8 +632,8 @@ attached, with the failing comparisons. Which of the executor, its environment, 
 the test is at fault is found out, not assumed: an agent can execute a correct protocol wrongly,
 and measuring how often is what the tests are for.
 
-CI validates each `test.yaml` against this schema and checks that local files exist, through the
-same `scripts/validate_protocol.py` that validates `protocol.md`. It does not fetch remote files or
+CI validates each `test.yaml` against this schema and against `outputs.yaml`, and checks that local
+files exist, through the same `scripts/validate_protocol.py` that validates `protocol.md`. It does not fetch remote files or
 execute tests. The `test-protocol` skill in this repository implements the result contract for an
 agent, executing from a bundle in a fresh executor by default.
 

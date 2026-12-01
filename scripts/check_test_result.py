@@ -2,11 +2,14 @@
 """Check an execution of a protocol's tests against their expectations.
 
     check_test_result.py --shape TESTS_DIR RESULTS_DIR [--test NAME] [--bundle BUNDLE_DIR]
-        Print the result shape of every test (values withheld) and write
-        RESULTS_DIR/source.yaml, the snapshot the run is attributed to. With
-        --bundle, also write everything the executor may see into BUNDLE_DIR:
-        protocol.md, the protocols it uses, each test's inputs, and the shape.
-        The executor then writes its results into BUNDLE_DIR/results.
+        Print the result shape, which is the same for every test, and each
+        test's inputs, and write RESULTS_DIR/source.yaml, the snapshot the run
+        is attributed to. With --bundle, also write everything the executor may
+        see into BUNDLE_DIR: protocol.md, the protocols it uses, each test's
+        inputs under an opaque test ID, and the shape. The executor then writes
+        its results into BUNDLE_DIR/results/<test ID>. Without --bundle the
+        shape names each test's directory in the checkout, so the run is not
+        blind; use a bundle for any run offered as evidence.
 
     check_test_result.py TESTS_DIR RESULTS_DIR [--test NAME]
         Compare each test's result.yaml against the test, write
@@ -23,6 +26,7 @@ import sys
 import os
 import csv
 import hashlib
+import random
 import shutil
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
@@ -36,13 +40,16 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).parent))
 from models import (  # noqa: E402
-    ProtocolTest, FileRef, is_file_mapping, RESERVED_RESULT_KEYS, RESERVED_RUN_RECORD_KEYS,
+    ProtocolTest, FileRef, TableSpec, is_file_mapping, value_type, OUTCOME_KINDS,
+    RESERVED_RESULT_KEYS, RESERVED_RUN_RECORD_KEYS,
 )
-from validate_protocol import load_test_case, extract_frontmatter  # noqa: E402
+from validate_protocol import (  # noqa: E402
+    load_test_case, extract_frontmatter, load_outputs, check_test_outputs, OUTPUTS_FILE,
+)
 from repo_utils import parse_repository_url  # noqa: E402
 
 CHECKER_NAME = "check_test_result.py"
-CHECKER_VERSION = "0.4.0"
+CHECKER_VERSION = "0.5.0"
 RUN_RECORD_VERSION = 1
 SOURCE_FILE = "source.yaml"
 EXECUTOR_FILE = "executor.yaml"
@@ -70,6 +77,7 @@ class TableError(Exception):
 # ---------------------------------------------------------------------------
 
 def load_tests(tests_dir: Path, only: str = None):
+    """The tests to run and the protocol's output schema: ([(test_dir, case)], specs)."""
     if not tests_dir.is_dir():
         raise ContractError(f"'{tests_dir}' is not a directory")
     if tests_dir.is_symlink():
@@ -77,11 +85,11 @@ def load_tests(tests_dir: Path, only: str = None):
     cases = []
     errors = []
     for entry in sorted(tests_dir.iterdir()):
-        if entry.name.startswith('.'):
+        if entry.name.startswith('.') or entry.name == OUTPUTS_FILE:
             continue
         if not entry.is_dir():
             # The validator rejects these; the checker must not quietly run without them.
-            errors.append(f"tests/{entry.name}: only test directories belong directly under tests/")
+            errors.append(f"tests/{entry.name}: only test directories and {OUTPUTS_FILE} belong directly under tests/")
             continue
         if only is not None and entry.name != only:
             continue
@@ -90,13 +98,20 @@ def load_tests(tests_dir: Path, only: str = None):
             errors.extend(errs)
         else:
             cases.append((entry, case))
+    specs = None
+    if cases or not errors:
+        specs, errs = load_outputs(tests_dir)
+        errors.extend(errs)
+    if specs is not None:
+        for entry, case in cases:
+            errors.extend(check_test_outputs(entry, case, specs))
     if errors:
         raise ContractError("tests do not conform to the schema:\n  " + "\n  ".join(errors))
     if only is not None and not cases:
         raise ContractError(f"no test named '{only}' under {tests_dir}")
     if not cases:
         raise ContractError(f"no tests under {tests_dir}")
-    return cases
+    return cases, specs
 
 
 def load_frontmatter(protocol_dir: Path) -> dict:
@@ -207,44 +222,23 @@ def source_snapshot(protocol_dir: Path) -> dict:
 # Result shape
 # ---------------------------------------------------------------------------
 
-def _type_name(v) -> str:
-    if isinstance(v, bool):
-        return "boolean"
-    if v is None:
-        return "null"
-    if isinstance(v, (int, float)):
-        return "number"
-    if isinstance(v, str):
-        return "string"
-    if isinstance(v, list):
-        return "list"
-    if isinstance(v, dict):
-        return "mapping"
-    return "any"
+_type_name = value_type
 
 
-def _csv_header(test_dir: Path, results_dir: Path, ref: FileRef):
-    path = resolve_expected_file(test_dir, results_dir, ref)
-    with path.open(newline="", encoding="utf-8") as f:
-        return next(csv.reader(f), [])
-
-
-def shape_value(v, test_dir: Path, results_dir: Path, top: bool):
-    """Describe v with every value withheld. Nested mapping keys are withheld too."""
-    if top:
-        # The section itself: its keys are parameter names, never a file slot.
-        return {k: shape_value(x, test_dir, results_dir, False) for k, x in v.items()}
-    if is_file_mapping(v):
-        ref = FileRef(**v)
-        slot = {"file": "csv" if ref.is_table else "file"}
-        if ref.is_table:
-            slot["header"] = "withheld" if ref.header == "withheld" else _csv_header(test_dir, results_dir, ref)
-        return slot
-    if isinstance(v, dict):
-        types = {_type_name(x) for x in v.values()}
-        value_type = types.pop() if len(types) == 1 else "any"
-        return {"<key>": value_type}
-    return _type_name(v)
+def result_shape(specs: dict) -> dict:
+    """The result every test asks for (ADR 0021): the two outcome kinds, the observation, warnings,
+    and the protocol's output keys from outputs.yaml. Nothing in it depends on the test."""
+    shape = {
+        "outcome": "completed | refused",
+        "observation": "string: one sentence saying what was found",
+        "warnings": "list of strings: one per should condition not met; omit when there are none",
+    }
+    for k, spec in specs.items():
+        if isinstance(spec, TableSpec):
+            shape[k] = {"file": "csv", "header": spec.header}
+        else:
+            shape[k] = spec[0] if len(spec) == 1 else list(spec)
+    return shape
 
 
 def shape_inputs(inputs: dict, test_dir: Path, results_dir: Path) -> dict:
@@ -262,30 +256,23 @@ def shape_inputs(inputs: dict, test_dir: Path, results_dir: Path) -> dict:
     return out
 
 
-def shape_of(case: ProtocolTest, test_dir: Path, results_dir: Path) -> dict:
-    shape = {
-        "name": case.name,
-        "description": case.description,
+def shape_of(case: ProtocolTest, test_dir: Path, results_dir: Path, test_id: str) -> dict:
+    """What the executor is told about one test: where it is and its inputs. Name, description,
+    mode, tolerance and accepted outcomes stay in test.yaml (ADR 0021)."""
+    return {
+        "id": test_id,
         "test_directory": str(test_dir),
-        "mode": case.evaluation.mode,
-        "numeric_tolerance": case.evaluation.numeric_tolerance,
         "inputs": shape_inputs(case.inputs, test_dir, results_dir),
     }
-    if case.evaluation.mode == "exact":
-        shape["result"] = shape_value(case.expected_outputs, test_dir, results_dir, True)
-    else:
-        outcomes = []
-        for o in case.evaluation.accepted_outcomes:
-            entry = {"outcome": o.outcome}
-            if o.expected_outputs:
-                entry["expected_present"] = shape_value(o.expected_outputs, test_dir, results_dir, True)
-            if o.expected_absent:
-                entry["expected_absent"] = list(o.expected_absent)
-            outcomes.append(entry)
-        shape["result"] = {"outcome": "one of the labels below", "observation": "string",
-                           "warnings": "list of strings, when the protocol said to warn"}
-        shape["accepted_outcomes"] = outcomes
-    return shape
+
+
+def assign_test_ids(cases: list) -> dict:
+    """{test name: opaque ID}, test_01, test_02, ... in random order, so neither the ID nor the
+    order identifies a test."""
+    names = [case.name for _, case in cases]
+    random.SystemRandom().shuffle(names)
+    width = max(2, len(str(len(names))))
+    return {name: f"test_{i:0{width}d}" for i, name in enumerate(names, start=1)}
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -355,8 +342,9 @@ def bundle_dependencies(protocol_dir: Path, fm: dict) -> list:
 
 def bundle_input_paths(cases: list) -> dict:
     """Where each test's file inputs go in the bundle, relative to the test's directory there:
-    {test name: {input key: path}}. Checked before anything is created. The schema already keeps
-    a local path inside the test directory; a remote file is named by its URL's last segment."""
+    {test name: {input key: path}}. A file is named after its input key, with the extension of
+    the author's file, so the author's file names do not reach the executor (ADR 0021). Checked
+    before anything is created."""
     paths = {}
     for _, case in cases:
         taken, rels = {}, {}
@@ -364,10 +352,10 @@ def bundle_input_paths(cases: list) -> dict:
             if not is_file_mapping(v):
                 continue
             ref = FileRef(**v)
-            rel = ref.path if ref.path is not None else ref.name
-            parts = Path(rel).parts
-            if not parts or Path(rel).is_absolute() or any(x in (".", "..") for x in parts):
-                raise ContractError(f"test '{case.name}' input '{k}' cannot be named '{rel}' in the bundle")
+            rel = k + Path(ref.name).suffix.lower()
+            if Path(rel).name != rel or k.startswith(".") or "\\" in k:
+                raise ContractError(f"test '{case.name}' input '{k}' cannot name a file in the bundle; "
+                                    "use an input key without path separators or a leading dot")
             if rel in taken:
                 raise ContractError(f"test '{case.name}' inputs '{taken[rel]}' and '{k}' would both be {rel} in the bundle")
             taken[rel] = k
@@ -377,9 +365,9 @@ def bundle_input_paths(cases: list) -> dict:
 
 
 def write_bundle(bundle_dir: Path, protocol_dir: Path, fm: dict, cases: list, results_dir: Path,
-                 dependencies: list, input_paths: dict) -> dict:
-    """Copy what the executor may see into bundle_dir and return the shape, with input paths
-    relative to each test's directory in the bundle."""
+                 dependencies: list, input_paths: dict, specs: dict, test_ids: dict) -> dict:
+    """Copy what the executor may see into bundle_dir and return the shape, with each test under
+    its opaque ID and input paths relative to that test's directory in the bundle."""
     bundle_dir = bundle_dir.resolve()  # the executor is handed these paths from anywhere
     shutil.copyfile(protocol_dir / "protocol.md", bundle_dir / "protocol.md")
     for path in dependencies:
@@ -388,9 +376,9 @@ def write_bundle(bundle_dir: Path, protocol_dir: Path, fm: dict, cases: list, re
         shutil.copyfile(path, target)
     shapes = []
     for test_dir, case in cases:
-        dest = bundle_dir / BUNDLE_INPUTS / case.name
+        test_id = test_ids[case.name]
+        dest = bundle_dir / BUNDLE_INPUTS / test_id
         dest.mkdir(parents=True)
-        shape = shape_of(case, test_dir, results_dir)
         inputs = {}
         for k, v in case.inputs.items():
             if not is_file_mapping(v):
@@ -402,18 +390,16 @@ def write_bundle(bundle_dir: Path, protocol_dir: Path, fm: dict, cases: list, re
             target = dest / rel
             if not _inside(target, dest):  # bundle_input_paths ruled this out; never write outside
                 raise ContractError(f"test '{case.name}' input '{k}' would be written outside {dest}")
-            target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(resolve_expected_file(test_dir, results_dir, ref), target)
             inputs[k] = {"path": rel}
-        shape["test_directory"] = str(dest)
-        shape["inputs"] = inputs
-        shapes.append(shape)
+        shapes.append({"id": test_id, "test_directory": str(dest), "inputs": inputs})
     (bundle_dir / BUNDLE_RESULTS).mkdir()
     out = {
         "protocol": fm.get("name"),
         "version": str(fm.get("version")),
         "results_directory": str(bundle_dir / BUNDLE_RESULTS),
-        "tests": shapes,
+        "result": result_shape(specs),
+        "tests": sorted(shapes, key=lambda t: t["id"]),
     }
     (bundle_dir / SHAPE_FILE).write_text(yaml.safe_dump(out, sort_keys=False, allow_unicode=True),
                                          encoding="utf-8")
@@ -599,8 +585,28 @@ def compare_top(expected: dict, result: dict, tol: float, test_dir: Path, result
     return failures
 
 
-def check_one(case: ProtocolTest, test_dir: Path, result_dir: Path, results_dir: Path) -> dict:
+def outcome_evidence(o, result: dict, observation: str, warnings, tol: float, test_dir: Path,
+                     result_dir: Path, results_dir: Path) -> list:
+    """Failures of a result against one accepted outcome; empty means it matched."""
+    failures = []
+    if o.expected_outputs:
+        failures += compare_top(o.expected_outputs, result, tol, test_dir, result_dir, results_dir)
+    for k in o.expected_absent or []:
+        if k in result:
+            failures.append(f"{k}: present in result.yaml, but outcome '{o.label}' requires it absent")
+    if o.expected_warning:
+        needle = o.expected_warning.casefold()
+        if not any(needle in w.casefold() for w in warnings or []):
+            failures.append(f"warnings: no entry contains {o.expected_warning!r}, which outcome '{o.label}' requires")
+    if o.expected_reason and o.expected_reason.casefold() not in observation.casefold():
+        failures.append(f"observation: does not contain {o.expected_reason!r}, which outcome '{o.label}' requires")
+    return failures
+
+
+def check_one(case: ProtocolTest, test_dir: Path, result_dir: Path, results_dir: Path, test_id: str = None) -> dict:
     entry = {"name": case.name}
+    if test_id is not None and test_id != case.name:
+        entry["id"] = test_id
     result_yaml = result_dir / RESULT_FILE
     if result_yaml.is_symlink():
         entry["result"] = "fail"
@@ -625,29 +631,36 @@ def check_one(case: ProtocolTest, test_dir: Path, result_dir: Path, results_dir:
     warnings = result.get("warnings")
     warnings_ok = warnings is None or (isinstance(warnings, list) and all(isinstance(w, str) for w in warnings))
     failures = [] if warnings_ok else ["warnings: must be a list of strings"]
-    if case.evaluation.mode == "exact":
-        failures += compare_top(case.expected_outputs, result, tol, test_dir, result_dir, results_dir)
+    observation = result.get("observation")
+    if not isinstance(observation, str) or not observation.strip():
+        failures.append("observation: missing or empty; one sentence saying what was found is required")
+        observation = ""
+    kind = result.get("outcome")
+    if kind not in OUTCOME_KINDS:
+        failures.append(f"outcome: {kind!r} is not one of {list(OUTCOME_KINDS)}")
+    elif case.evaluation.mode == "exact":
+        if kind != "completed":
+            failures.append(f"outcome: '{kind}', but this test's input meets the protocol's conditions; "
+                            "expected 'completed'")
+        else:
+            failures += compare_top(case.expected_outputs, result, tol, test_dir, result_dir, results_dir)
     else:
-        label = result.get("outcome")
-        outcome = case.outcome(label) if isinstance(label, str) else None
-        if outcome is None:
-            accepted = [o.outcome for o in case.evaluation.accepted_outcomes]
-            failures.append(f"outcome: {label!r} is not one of the accepted outcomes {accepted}")
-        if not isinstance(result.get("observation"), str) or not result["observation"].strip():
-            failures.append("observation: missing or empty; one sentence saying what was found is required")
-        if outcome is not None:
-            entry["outcome"] = label
-            if outcome.expected_outputs:
-                failures += compare_top(outcome.expected_outputs, result, tol, test_dir, result_dir, results_dir)
-            for k in outcome.expected_absent or []:
-                if k in result:
-                    failures.append(f"{k}: present in result.yaml, but outcome '{label}' requires it absent")
-            if outcome.expected_warning:
-                needle = outcome.expected_warning.casefold()
-                if not warnings_ok or not any(needle in w.casefold() for w in warnings or []):
-                    failures.append(
-                        f"warnings: no entry contains {outcome.expected_warning!r}, which outcome '{label}' requires"
-                    )
+        candidates = case.outcomes_of_kind(kind)
+        if not candidates:
+            kinds = sorted({o.outcome for o in case.evaluation.accepted_outcomes})
+            failures.append(f"outcome: '{kind}', but this test accepts only {kinds}")
+        attempts = []
+        for o in candidates:
+            found = outcome_evidence(o, result, observation, warnings if warnings_ok else None, tol,
+                                     test_dir, result_dir, results_dir)
+            if not found:
+                entry["outcome"] = o.label
+                break
+            attempts.append((o.label, found))
+        else:
+            # Several outcomes of this kind: say why each one did not match.
+            for label, found in attempts:
+                failures += found if len(attempts) == 1 else [f"[{label}] {f}" for f in found]
     entry["result"] = "pass" if not failures else "fail"
     if failures:
         entry["failures"] = failures
@@ -753,29 +766,34 @@ def build_run_record(fm: dict, source: dict, executor: dict, tests: list, checke
 def cmd_shape(tests_dir: Path, results_dir: Path, only: str = None, bundle_dir: Path = None) -> int:
     protocol_dir = tests_dir.parent
     fm = load_frontmatter(protocol_dir)
-    cases = load_tests(tests_dir, only)
+    cases, specs = load_tests(tests_dir, only)
     # Resolved before anything is created, so a refused dependency or input leaves nothing behind.
     # A remote input that fails to download is still refused afterwards: its cache is the results
     # directory, as without a bundle.
-    dependencies = input_paths = None
+    dependencies = input_paths = test_ids = None
     if bundle_dir is not None:
         dependencies = bundle_dependencies(protocol_dir, fm)
         input_paths = bundle_input_paths(cases)
+        test_ids = assign_test_ids(cases)
     check_dirs_for_shape(protocol_dir, results_dir, bundle_dir)
     snapshot = source_snapshot(protocol_dir)
     snapshot["protocol"] = fm.get("name")
     snapshot["taken"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if bundle_dir is not None:
         snapshot["bundle"] = str(bundle_dir.resolve())
+        # The executor never sees this file, so the IDs tell it nothing; the checker maps them back.
+        snapshot["tests"] = {test_ids[case.name]: case.name for _, case in cases}
     (results_dir / SOURCE_FILE).write_text(yaml.safe_dump(snapshot, sort_keys=False), encoding="utf-8")
     if bundle_dir is not None:
-        out = write_bundle(bundle_dir, protocol_dir, fm, cases, results_dir, dependencies, input_paths)
+        out = write_bundle(bundle_dir, protocol_dir, fm, cases, results_dir, dependencies, input_paths,
+                           specs, test_ids)
     else:
         out = {
             "protocol": fm.get("name"),
             "version": str(fm.get("version")),
             "results_directory": str(results_dir),
-            "tests": [shape_of(case, test_dir, results_dir) for test_dir, case in cases],
+            "result": result_shape(specs),
+            "tests": [shape_of(case, test_dir, results_dir, case.name) for test_dir, case in cases],
         }
     sys.stdout.write(yaml.safe_dump(out, sort_keys=False, allow_unicode=True))
     return 0
@@ -784,7 +802,7 @@ def cmd_shape(tests_dir: Path, results_dir: Path, only: str = None, bundle_dir: 
 def cmd_check(tests_dir: Path, results_dir: Path, only: str = None) -> int:
     protocol_dir = tests_dir.parent
     fm = load_frontmatter(protocol_dir)
-    cases = load_tests(tests_dir, only)
+    cases, _ = load_tests(tests_dir, only)
     if not results_dir.is_dir():
         raise ContractError(f"results directory {results_dir} does not exist")
     if (results_dir / RUN_FILE).exists() or (results_dir / RUN_FILE).is_symlink():
@@ -807,20 +825,30 @@ def cmd_check(tests_dir: Path, results_dir: Path, only: str = None) -> int:
     executor = load_executor(results_dir)
     checked = datetime.now(timezone.utc)
     check_timestamps(executor, source, checked)
-    # With a bundle the executor wrote into the bundle, never into the results directory.
+    # With a bundle the executor wrote into the bundle, never into the results directory, under
+    # each test's opaque ID. Without one, a test's results are under its name.
     results_root = results_dir
+    test_ids = {case.name: case.name for _, case in cases}
     if source.get("bundle"):
         results_root = Path(source["bundle"]) / BUNDLE_RESULTS
         if not results_root.is_dir():
             raise ContractError(f"{results_root} does not exist; the executor writes its results there")
+        ids = source.get("tests")
+        if not isinstance(ids, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in ids.items()):
+            raise ContractError(f"{source_path} has no test IDs; it was written by a checker before 0.5.0. "
+                                "Re-run from --shape")
+        # A test that --shape did not bundle has no ID and was not run.
+        test_ids = {name: test_id for test_id, name in ids.items()}
     # Before comparing, so the digest is of what the executor left, not of anything the checker wrote.
     results_digest, unreadable = compute_results_digest(results_root, bundle=bool(source.get("bundle")))
 
     entries = []
     for test_dir, case in cases:
-        result_dir = results_root / case.name
-        if not result_dir.is_dir():
-            entries.append({"name": case.name, "result": "not_run"})
+        test_id = test_ids.get(case.name)
+        result_dir = results_root / test_id if test_id is not None else None
+        if result_dir is None or not result_dir.is_dir():
+            entries.append({"name": case.name, **({"id": test_id} if test_id not in (None, case.name) else {}),
+                            "result": "not_run"})
             continue
         try:
             result_dir.resolve().relative_to(results_root.resolve())
@@ -828,10 +856,11 @@ def cmd_check(tests_dir: Path, results_dir: Path, only: str = None) -> int:
                 raise ValueError
         except ValueError:
             # A symlink to another run's directory would let stale outputs pass.
-            entries.append({"name": case.name, "result": "fail",
+            entries.append({"name": case.name, **({"id": test_id} if test_id != case.name else {}),
+                            "result": "fail",
                             "failures": [f"{result_dir} is a symlink or resolves outside the results directory"]})
             continue
-        entries.append(check_one(case, test_dir, result_dir, results_dir))
+        entries.append(check_one(case, test_dir, result_dir, results_dir, test_id))
 
     record = build_run_record(fm, source, executor, entries, checked, results_digest, unreadable)
     (results_dir / RUN_FILE).write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True),

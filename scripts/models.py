@@ -156,6 +156,8 @@ SHA256_PATTERN = r"^[0-9a-f]{64}$"
 # Keys the executor's own report uses; a test may not expect them. `outcome` and `observation`
 # belong to diagnostic mode, `warnings` to either mode.
 RESERVED_RESULT_KEYS = ("outcome", "observation", "warnings")
+# The kinds an executor may report in result.yaml's `outcome` (ADR 0021).
+OUTCOME_KINDS = ("completed", "refused")
 # Keys the checker writes into run.yaml itself; executor.yaml may not supply them.
 RESERVED_RUN_RECORD_KEYS = (
     "run_record", "protocol", "version", "repository", "protocol_commit",
@@ -165,12 +167,11 @@ RESERVED_RUN_RECORD_KEYS = (
 
 
 class FileRef(BaseModel):
-    """A file slot: exactly one of {path} or {url, sha256}; `header` only on an expected table."""
+    """A file slot: exactly one of {path} or {url, sha256}. A table's header rule is in outputs.yaml."""
     model_config = {'extra': 'forbid'}
     path: Optional[str] = None
     url: Optional[str] = None
     sha256: Optional[str] = None
-    header: Optional[Literal['shown', 'withheld']] = None
 
     @model_validator(mode='after')
     def one_shape(self):
@@ -248,12 +249,12 @@ def _check_file_refs(obj: Any, where: str, expected: bool):
                     f"inside a mapping or list"
                 )
     for key, raw in walk_section_file_refs(obj):
+        if 'header' in raw:
+            raise ValueError(f"{where}.{key}: a table's header rule is declared once, in tests/outputs.yaml (ADR 0021)")
         try:
             ref = FileRef(**raw)
         except Exception as exc:
             raise ValueError(f"{where}.{key}: {_first_error(exc)}")
-        if ref.header is not None and not (expected and ref.is_table):
-            raise ValueError(f"{where}.{key}: 'header' is only allowed on a table in expected_outputs")
         if expected and not ref.is_table:
             raise ValueError(
                 f"{where}.{key}: an expected file must be a CSV table (name ending in .csv); "
@@ -304,39 +305,63 @@ def _check_no_reserved(mapping: Dict, where: str):
 
 
 class AcceptedOutcome(BaseModel):
+    """One accepted outcome of a diagnostic test. `outcome` is the kind the executor writes;
+    `label` is the protocol's name for it, which only the checker reads (ADR 0021)."""
     model_config = {'extra': 'forbid'}
+    label: str
     outcome: str
     expected_outputs: Optional[Dict[str, Any]] = None
     expected_absent: Optional[List[str]] = None
     expected_warning: Optional[str] = None
+    expected_reason: Optional[str] = None
+
+    @model_validator(mode='before')
+    @classmethod
+    def label_is_required(cls, data):
+        # Before ADR 0021 `outcome` held the label. Say how to convert rather than report a bad kind.
+        if isinstance(data, dict) and 'label' not in data and data.get('outcome') not in OUTCOME_KINDS:
+            raise ValueError(
+                f"accepted outcome {data.get('outcome')!r} has no 'label'; since ADR 0021 the protocol's name "
+                f"for an outcome goes in 'label', and 'outcome' is its kind, one of {list(OUTCOME_KINDS)}"
+            )
+        return data
 
     @model_validator(mode='after')
     def has_evidence(self):
-        if not re.match(TEST_NAME_PATTERN, self.outcome):
-            raise ValueError(f"outcome label must be lower-case words joined by - or _, found '{self.outcome}'")
+        if not re.match(TEST_NAME_PATTERN, self.label):
+            raise ValueError(f"outcome label must be lower-case words joined by - or _, found '{self.label}'")
+        if self.outcome not in OUTCOME_KINDS:
+            raise ValueError(f"outcome '{self.label}': 'outcome' must be one of {list(OUTCOME_KINDS)}, found '{self.outcome}'")
         has_outputs = bool(self.expected_outputs)
         has_absent = bool(self.expected_absent)
-        # A warning is the executor's word, like the label; it is checked alongside evidence, not instead of it.
+        # A warning or a reason is the executor's word, like the kind; it is checked alongside evidence,
+        # not instead of it.
         if not has_outputs and not has_absent:
             raise ValueError(
-                f"outcome '{self.outcome}' needs evidence: a non-empty 'expected_outputs' or 'expected_absent'"
+                f"outcome '{self.label}' needs evidence: a non-empty 'expected_outputs' or 'expected_absent'"
             )
-        if self.expected_warning is not None:
-            self.expected_warning = self.expected_warning.strip()
-            if not self.expected_warning:
-                raise ValueError(f"outcome '{self.outcome}' 'expected_warning' must not be blank")
+        if self.outcome == 'refused' and has_outputs:
+            raise ValueError(f"outcome '{self.label}' is a refusal, which produces none of the protocol's outputs; "
+                             "use 'expected_absent'")
+        for field in ('expected_warning', 'expected_reason'):
+            value = getattr(self, field)
+            if value is not None:
+                value = value.strip()
+                if not value:
+                    raise ValueError(f"outcome '{self.label}' '{field}' must not be blank")
+                setattr(self, field, value)
         if has_outputs:
-            _check_no_reserved(self.expected_outputs, f"outcome '{self.outcome}' expected_outputs")
-            _check_file_refs(self.expected_outputs, f"outcome '{self.outcome}' expected_outputs", expected=True)
-            _check_supported_values(self.expected_outputs, f"outcome '{self.outcome}' expected_outputs", section=True)
+            _check_no_reserved(self.expected_outputs, f"outcome '{self.label}' expected_outputs")
+            _check_file_refs(self.expected_outputs, f"outcome '{self.label}' expected_outputs", expected=True)
+            _check_supported_values(self.expected_outputs, f"outcome '{self.label}' expected_outputs", section=True)
         if has_absent:
             for k in self.expected_absent:
                 if k in RESERVED_RESULT_KEYS:
-                    raise ValueError(f"outcome '{self.outcome}' expected_absent may not name the reserved key '{k}'")
+                    raise ValueError(f"outcome '{self.label}' expected_absent may not name the reserved key '{k}'")
             overlap = sorted(set(self.expected_absent) & set(self.expected_outputs or {}))
             if overlap:
                 raise ValueError(
-                    f"outcome '{self.outcome}' both expects and forbids {overlap}; no result could satisfy it"
+                    f"outcome '{self.label}' both expects and forbids {overlap}; no result could satisfy it"
                 )
         return self
 
@@ -392,16 +417,132 @@ class ProtocolTest(BaseModel):
                 raise ValueError("mode 'diagnostic' puts expectations under each accepted outcome, not at the top level")
             if not self.evaluation.accepted_outcomes:
                 raise ValueError("mode 'diagnostic' requires a non-empty 'accepted_outcomes'")
-            labels = [o.outcome for o in self.evaluation.accepted_outcomes]
+            labels = [o.label for o in self.evaluation.accepted_outcomes]
             if len(set(labels)) != len(labels):
                 raise ValueError("accepted outcome labels must be unique")
         return self
 
-    def outcome(self, label: str) -> Optional[AcceptedOutcome]:
+    def outcomes_of_kind(self, kind: str) -> List[AcceptedOutcome]:
+        return [o for o in self.evaluation.accepted_outcomes or [] if o.outcome == kind]
+
+    def expectation_sections(self) -> Iterator[Tuple[str, Dict[str, Any], List[str]]]:
+        """(where, expected_outputs, expected_absent) for the test and each accepted outcome."""
+        if self.expected_outputs:
+            yield "expected_outputs", self.expected_outputs, []
         for o in self.evaluation.accepted_outcomes or []:
-            if o.outcome == label:
-                return o
-        return None
+            yield f"outcome '{o.label}'", o.expected_outputs or {}, list(o.expected_absent or [])
+
+
+# ---------------------------------------------------------------------------
+# tests/outputs.yaml: the protocol's output schema (ADR 0021)
+# ---------------------------------------------------------------------------
+
+VALUE_TYPES = ("number", "string", "boolean", "null", "list", "mapping")
+
+
+class TableSpec(BaseModel):
+    """An output that is a file, compared as a CSV table. `header` is a fixed list of column
+    names, {input: <key>} for the header of that input table, or 'withheld' when the protocol
+    prescribes the columns and naming them would give an answer away."""
+    model_config = {'extra': 'forbid'}
+    file: Literal['csv']
+    header: Any
+
+    @field_validator('header')
+    def header_rule(cls, v):
+        if v == 'withheld':
+            return v
+        if isinstance(v, list) and v and all(isinstance(c, str) for c in v):
+            return v
+        if isinstance(v, dict) and set(v) == {'input'} and isinstance(v['input'], str) and v['input'].strip():
+            return v
+        raise ValueError("'header' must be a non-empty list of column names, {input: <input key>}, or 'withheld'")
+
+    def header_input(self) -> Optional[str]:
+        return self.header['input'] if isinstance(self.header, dict) else None
+
+
+def parse_output_spec(key: str, raw: Any):
+    """A list of allowed value types, or a TableSpec. Raises ValueError with the key in the message."""
+    if isinstance(raw, dict):
+        try:
+            return TableSpec(**raw)
+        except Exception as exc:
+            raise ValueError(f"outputs.yaml: '{key}': {_first_error(exc)}")
+    types = [raw] if isinstance(raw, str) else raw
+    if raw is None:
+        types = None  # an unquoted null in YAML: say to quote it
+    if not isinstance(types, list) or not types or not all(isinstance(t, str) for t in types):
+        raise ValueError(f"outputs.yaml: '{key}' must be a type, a list of types, or a table "
+                         f"{{file: csv, header: ...}}; types are {list(VALUE_TYPES)} (quote \"null\")")
+    bad = [t for t in types if t not in VALUE_TYPES]
+    if bad:
+        raise ValueError(f"outputs.yaml: '{key}' has unknown type {bad[0]!r}; types are {list(VALUE_TYPES)} "
+                         "(a table is {file: csv, header: ...})")
+    if len(set(types)) != len(types):
+        raise ValueError(f"outputs.yaml: '{key}' lists a type twice")
+    return types
+
+
+def parse_outputs(raw: Any) -> Dict[str, Any]:
+    """Validate the contents of tests/outputs.yaml. Returns {key: [types] | TableSpec}."""
+    if not isinstance(raw, dict) or not raw:
+        raise ValueError("outputs.yaml must be a non-empty mapping of output key to type")
+    specs = {}
+    for key, spec in raw.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError(f"outputs.yaml: output keys are strings, found {key!r}")
+        if key in RESERVED_RESULT_KEYS:
+            raise ValueError(f"outputs.yaml may not declare the reserved key '{key}'; every result has it")
+        specs[key] = parse_output_spec(key, spec)
+    return specs
+
+
+def value_type(v: Any) -> str:
+    if isinstance(v, bool):
+        return "boolean"
+    if v is None:
+        return "null"
+    if isinstance(v, (int, float)):
+        return "number"
+    if isinstance(v, str):
+        return "string"
+    if isinstance(v, list):
+        return "list"
+    if isinstance(v, dict):
+        return "mapping"
+    return "any"
+
+
+def check_against_outputs(case: 'ProtocolTest', specs: Dict[str, Any]) -> List[str]:
+    """What the test expects, against the declared schema: every key declared, every expected value
+    of a declared type, a file exactly where a table is declared, and a table's header from an
+    input that this test supplies as a file. Headers themselves are compared by the caller, which
+    can read the files."""
+    errors = []
+    for where, expected, absent in case.expectation_sections():
+        for k in [*expected, *absent]:
+            if k not in specs:
+                errors.append(f"{where}: '{k}' is not declared in tests/outputs.yaml")
+        for k, v in expected.items():
+            spec = specs.get(k)
+            if spec is None:
+                continue
+            if isinstance(spec, TableSpec):
+                if not is_file_mapping(v):
+                    errors.append(f"{where}: '{k}' is declared a table, but the test expects {value_type(v)}")
+                    continue
+                source = spec.header_input()
+                if source is not None:
+                    ref = case.inputs.get(source)
+                    if not is_file_mapping(ref) or not FileRef(**ref).is_table:
+                        errors.append(f"{where}: '{k}' takes its header from input '{source}', "
+                                      "which this test does not supply as a CSV file")
+            elif is_file_mapping(v):
+                errors.append(f"{where}: '{k}' is a file, but tests/outputs.yaml declares it {spec}")
+            elif value_type(v) not in spec:
+                errors.append(f"{where}: '{k}' is {value_type(v)}, but tests/outputs.yaml declares {spec}")
+    return errors
 
 
 def check_renamed_fields(data: dict):

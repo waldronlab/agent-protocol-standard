@@ -2,6 +2,31 @@
 
 ## SIGNIFICANT USER-VISIBLE CHANGES
 
+* Every test of a protocol shows the executor the same result shape (ADR 0021,
+  #63). Before, a diagnostic test's shape named its only accepted outcome, such
+  as `refused_for_missing_values`, so a pass showed only that the label was
+  copied. `check_test_result.py` 0.5.0 and the `test-protocol` skill 0.5.0:
+
+  * Every `result.yaml` reports `outcome: completed | refused` and an
+    `observation`. In `test.yaml`, an accepted outcome's protocol-specific name
+    moves to `label`, which only the checker reads, and `outcome` becomes its
+    kind. Optional `expected_reason` is a phrase the observation must contain.
+    When several outcomes share a kind, any match passes and `run.yaml` records
+    the label that matched.
+  * `tests/outputs.yaml` declares each output key and its type once per
+    protocol, with each table's header rule: a fixed list, `{input: <key>}`, or
+    `withheld`. It is required. The validator checks every test against it.
+    `header:` on an expected file slot is gone.
+  * The shape no longer shows a test's name, description, mode, tolerance,
+    accepted outcomes or `expected_absent`.
+  * `--shape --bundle` names tests `test_01`, `test_02`, ... in random order and
+    names input files after their input key. `source.yaml` maps IDs to names,
+    and `run.yaml` keeps both.
+  * The checker reads only the new format. Diagnostic passes from checker 0.3.0
+    and 0.4.0 are not evidence for #5 or a `verified-with-benchmark` review.
+  * `create-protocol` and `validate-protocol` 0.1.1 cover `outputs.yaml` and the
+    new validator messages.
+
 * `protocol-runner` 2.2.0 tightens when and how citations are given, after
   test runs in which they were skipped, late, or reformatted:
 

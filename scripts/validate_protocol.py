@@ -9,7 +9,8 @@ from datetime import datetime
 # Make sure scripts directory is in path
 sys.path.insert(0, str(Path(__file__).parent))
 from models import ProtocolFrontmatter, check_renamed_fields, SEMVER_PATTERN, ORCID_PATTERN
-from models import ProtocolTest, walk_section_file_refs, FileRef
+from models import ProtocolTest, walk_section_file_refs, FileRef, TableSpec, parse_outputs, check_against_outputs
+import csv
 from repo_utils import detect_repository
 
 
@@ -53,8 +54,62 @@ def load_test_case(test_dir):
         for key, raw_ref in walk_section_file_refs(outcome.expected_outputs or {}):
             ref = FileRef(**raw_ref)
             if ref.path is not None and not (test_dir / ref.path).is_file():
-                errors.append(f"{label}/test.yaml: outcome '{outcome.outcome}' {key} names '{ref.path}', which does not exist in {label}/")
+                errors.append(f"{label}/test.yaml: outcome '{outcome.label}' {key} names '{ref.path}', which does not exist in {label}/")
     return (case if not errors else None), errors
+
+
+OUTPUTS_FILE = "outputs.yaml"
+
+
+def load_outputs(tests_dir):
+    """Parse tests/outputs.yaml, the protocol's output schema (ADR 0021). Returns (specs or None, [errors])."""
+    path = Path(tests_dir) / OUTPUTS_FILE
+    if not path.is_file():
+        return None, [f"tests/{OUTPUTS_FILE} is missing; since ADR 0021 a protocol with tests declares its output "
+                      "keys and their types there (see PROTOCOL_STANDARD.md, \"Tests\")"]
+    try:
+        raw = yaml.safe_load(path.read_text(encoding='utf-8'))
+    except Exception as e:
+        return None, [f"tests/{OUTPUTS_FILE}: failed to parse YAML: {e}"]
+    try:
+        return parse_outputs(raw), []
+    except ValueError as e:
+        return None, [f"tests/{e}"]
+
+
+def _csv_header(path):
+    with open(path, newline='', encoding='utf-8') as f:
+        return next(csv.reader(f), [])
+
+
+def check_test_outputs(test_dir, case, specs):
+    """A loaded test against the output schema: declared keys and types, and each expected table's
+    header against its rule. Only local files are read; remote ones are verified by the checker."""
+    test_dir = Path(test_dir)
+    label = f"tests/{test_dir.name}/test.yaml"
+    errors = [f"{label}: {e}" for e in check_against_outputs(case, specs)]
+    if errors:
+        return errors
+    for where, expected, _ in case.expectation_sections():
+        for k, v in expected.items():
+            spec = specs[k]
+            if not isinstance(spec, TableSpec) or spec.header == 'withheld' or FileRef(**v).path is None:
+                continue
+            try:
+                header = _csv_header(test_dir / v['path'])
+                if spec.header_input() is None:
+                    rule, want = "tests/outputs.yaml", spec.header
+                else:
+                    ref = FileRef(**case.inputs[spec.header_input()])
+                    if ref.path is None:
+                        continue
+                    rule, want = f"input '{spec.header_input()}'", _csv_header(test_dir / ref.path)
+            except (OSError, UnicodeDecodeError, csv.Error) as e:
+                errors.append(f"{label}: {where} '{k}': could not read a header: {e}")
+                continue
+            if header != want:
+                errors.append(f"{label}: {where} '{k}' has header {header}, but {rule} gives {want}")
+    return errors
 
 
 def validate_tests_dir(protocol_dir):
@@ -66,17 +121,26 @@ def validate_tests_dir(protocol_dir):
         return 0, ["'tests' exists but is not a directory"]
     errors = []
     count = 0
+    loaded = []
     for entry in sorted(tests_dir.iterdir()):
-        if entry.name.startswith('.'):
+        if entry.name.startswith('.') or entry.name == OUTPUTS_FILE:
             continue
         if not entry.is_dir():
-            errors.append(f"tests/{entry.name}: only test directories belong directly under tests/")
+            errors.append(f"tests/{entry.name}: only test directories and {OUTPUTS_FILE} belong directly under tests/")
             continue
-        _, errs = load_test_case(entry)
+        case, errs = load_test_case(entry)
         errors.extend(errs)
+        if case is not None:
+            loaded.append((entry, case))
         count += 1
     if count == 0 and not errors:
         errors.append("tests/ exists but contains no tests; remove it or add a test")
+        return count, errors
+    specs, errs = load_outputs(tests_dir)
+    errors.extend(errs)
+    if specs is not None:
+        for entry, case in loaded:
+            errors.extend(check_test_outputs(entry, case, specs))
     return count, errors
 
 def strip_frontmatter_and_code(lines):

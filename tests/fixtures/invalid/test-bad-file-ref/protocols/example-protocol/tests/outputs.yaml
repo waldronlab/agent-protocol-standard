@@ -1,0 +1,3 @@
+n: number
+table: {file: csv, header: [feature, value]}
+result: string
