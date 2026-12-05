@@ -127,3 +127,56 @@ def test_jats_xml_is_read_as_text(tmp_path):
     xml.write_text("<article><body><sec><p>Clustering used the <italic>Leiden</italic> "
                    "algorithm at resolution 0.8.</p></sec></body></article>")
     assert cp.Text(cp.read_fulltext(xml)).contains("the Leiden algorithm at resolution 0.8")
+
+
+def test_jats_block_elements_are_separated(tmp_path):
+    xml = tmp_path / "paper.xml"
+    xml.write_text("<article><sec><title>Quality control</title><p>Genes were removed.</p>"
+                   "<p>Cells were kept.</p></sec></article>")
+    text = cp.Text(cp.read_fulltext(xml))
+    assert text.contains("Quality control Genes were removed. Cells were kept.")
+    assert not text.contains("controlGenes")
+
+
+def test_malformed_xml_exits_2(tmp_path):
+    xml = tmp_path / "paper.xml"
+    xml.write_text("<article><p>unclosed</article>")
+    prov = tmp_path / "provenance.yaml"
+    prov.write_text(yaml.safe_dump(doc([])))
+    assert cp.main([str(prov), "--text", str(xml)]) == 2
+
+
+def test_source_with_null_value_fails_and_is_not_counted():
+    named_only = paper("Clustering used the Leiden algorithm at resolution 0.8", None)
+    fails, summary = failures(doc([fact("resolution", None, named_only)]))
+    assert ("source_fields", "resolution") in fails
+    assert ("fact_value", "resolution") not in fails
+    assert summary["not_stated"] == ["resolution"]
+    stated = paper("Leiden algorithm at resolution 0.8", 0.8)
+    fails, summary = failures(doc([fact("resolution", 0.8, stated, named_only)]))
+    assert ("fact_value", "resolution") not in fails and summary["conflicts"] == []
+
+
+def test_code_source_without_checkout_is_skipped(repo):
+    _, sha = repo
+    d = doc([fact("a", 3, {"kind": "code", "path": "qc.R", "lines": "2", "value": 3})], sha)
+    results, _ = cp.check(d, FULLTEXT, SHA)
+    assert {r["check"]: r["result"] for r in results}["code_line"] == "skip"
+    assert {r["check"]: r["result"] for r in results}["code_commit"] == "skip"
+
+
+def test_code_source_without_code_in_provenance_fails():
+    d = doc([fact("a", 3, {"kind": "code", "path": "qc.R", "lines": "2", "value": 3})])
+    assert ("code_line", "a") in failures(d)[0]
+
+
+def test_author_source_needs_a_note():
+    d = doc([fact("seed", 42, {"kind": "author", "value": 42})])
+    assert ("author_note", "seed") in failures(d)[0]
+
+
+def test_short_commit_and_bad_citation_fail():
+    d = doc([], commit="abc1234")
+    d["source"]["citation"] = "doi.org/10.1000/xyz"
+    fails, _ = failures(d)
+    assert {("code_commit", None), ("citation", None)} <= fails

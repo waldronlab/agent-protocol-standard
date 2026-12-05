@@ -39,6 +39,8 @@ provenance.yaml:
 
 Checks, per source:
 
+  * every source gives a non-null value. A quote that names a parameter but not
+    its value is not a source for the value.
   * paper: the quote occurs in FULLTEXT, after both are normalised (Unicode NFKC,
     typographic quotes and dashes to ASCII, line-break hyphenation joined,
     whitespace collapsed). Case is kept.
@@ -102,11 +104,31 @@ def normalise(text: str, keep_hyphen: bool) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+# JATS elements that sit inside a run of text. Every other element, such as <p>, <title> or
+# <td>, is a block and is separated from its neighbours by a space, so "<title>QC</title><p>Genes"
+# reads "QC Genes", not "QCGenes".
+JATS_INLINE = {"italic", "bold", "sub", "sup", "sc", "monospace", "underline", "overline",
+               "roman", "sans-serif", "xref", "ext-link", "uri", "email", "abbrev",
+               "named-content", "styled-content", "inline-formula", "inline-graphic"}
+MATHML_NS = "{http://www.w3.org/1998/Math/MathML}"
+
+
+def _jats_text(el) -> str:
+    parts = [el.text or ""]
+    for child in el:
+        parts += [_jats_text(child), child.tail or ""]
+    inner = "".join(parts)
+    tag = el.tag if isinstance(el.tag, str) else ""
+    if tag.startswith(MATHML_NS) or tag.rsplit("}", 1)[-1] in JATS_INLINE:
+        return inner
+    return f" {inner} "
+
+
 def read_fulltext(path: Path) -> str:
     raw = path.read_bytes()
     if path.suffix.lower() == ".xml":
         try:
-            return "".join(ET.fromstring(raw).itertext())
+            return _jats_text(ET.fromstring(raw))
         except ET.ParseError as e:
             raise ContractError(f"{path}: not well-formed XML: {e}")
     return raw.decode("utf-8")
@@ -227,8 +249,10 @@ def check(doc: dict, fulltext: str, text_sha256: str, code_checkout: Path = None
             if kind not in KINDS:
                 add("source_kind", "fail", f"kind must be one of {', '.join(KINDS)}", fact=fid, source=j)
                 continue
-            if "value" not in s:
-                add("source_fields", "fail", "missing 'value'", fact=fid, source=j)
+            if s.get("value") is None:
+                add("source_fields", "fail",
+                    "needs a non-null 'value'; a source that does not give the value is not a source for it",
+                    fact=fid, source=j)
             if kind == "paper":
                 quote = str(s.get("quote") or "")
                 if not quote or not s.get("location"):
@@ -237,7 +261,7 @@ def check(doc: dict, fulltext: str, text_sha256: str, code_checkout: Path = None
                     add("paper_quote", "fail", "quote not found in the full text", fact=fid, source=j)
                 else:
                     add("paper_quote", "pass", fact=fid, source=j)
-                    if "value" in s and normalise(value_text(s["value"]), True) not in normalise(quote, True):
+                    if s.get("value") is not None and normalise(value_text(s["value"]), True) not in normalise(quote, True):
                         add("value_in_source", "warn", f"'{s['value']}' not in the quote", fact=fid, source=j)
             elif kind == "code":
                 path, span = str(s.get("path") or ""), LINES_RE.match(str(s.get("lines") or ""))
@@ -258,14 +282,15 @@ def check(doc: dict, fulltext: str, text_sha256: str, code_checkout: Path = None
                     else:
                         add("code_line", "pass", fact=fid, source=j)
                         cited = "\n".join(lines[first - 1:last])
-                        if "value" in s and value_text(s["value"]) not in cited:
+                        if s.get("value") is not None and value_text(s["value"]) not in cited:
                             add("value_in_source", "warn", f"'{s['value']}' not on {path}:{first}-{last}",
                                 fact=fid, source=j)
             elif not s.get("note"):
                 add("author_note", "fail", "an author source needs a 'note' saying who and why",
                     fact=fid, source=j)
 
-        valid = [s for s in sources if isinstance(s, dict) and s.get("kind") in KINDS and "value" in s]
+        valid = [s for s in sources
+                 if isinstance(s, dict) and s.get("kind") in KINDS and s.get("value") is not None]
         value = fact.get("value")
         authors = [s for s in valid if s["kind"] == "author"]
         found = {value_text(s["value"]) for s in valid if s["kind"] != "author"}
