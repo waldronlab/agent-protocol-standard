@@ -113,6 +113,16 @@
   which only the transcript shows; resolving each cited DOI and PMID is
   opt-in, with `--resolve`.
 
+## NEW FEATURES
+
+* `draft-protocol-from-source` 0.1.0 drafts a protocol from a paper's full
+  text and, optionally, its analysis code (#77). Each fact in the draft has a
+  source in `provenance.yaml` beside `protocol.md`: a verbatim quote, a
+  `path:lines` at a commit, or none (not stated). `scripts/check_provenance.py`
+  0.1.0 confirms each quote occurs in the text and each line exists at the
+  commit, and requires every fact that is not stated, disputed between paper
+  and code, or supplied by the author to be named in `## Notes`.
+
 # agent-protocol-standard 0.4.1 (2026-10-23)
 
 ## SIGNIFICANT USER-VISIBLE CHANGES

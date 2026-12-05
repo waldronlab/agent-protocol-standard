@@ -17,6 +17,11 @@ version with it.
 *   [`create-protocol`](create-protocol/SKILL.md): scaffolds a new protocol from the template in
     this repository, fills the frontmatter from the current schema, asks the two citation
     questions separately, walks every optional item, and validates before reporting.
+*   [`draft-protocol-from-source`](draft-protocol-from-source/SKILL.md): drafts a protocol from
+    a paper's full text and, optionally, its analysis code. Every fact carries a source, a quote
+    or a `path:lines` at a commit, which `scripts/check_provenance.py` confirms. Values the
+    source does not state, and places where the paper and the code disagree, are left open and
+    listed in Notes.
 *   [`update-protocol`](update-protocol/SKILL.md): bumps a protocol's version and date, inserts
     the matching `## History & Reviews` entry from the author's change description, and updates
     the pin in every same-repository composite that depends on it, each with its own patch bump.
