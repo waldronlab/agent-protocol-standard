@@ -13,11 +13,11 @@ Issue #78. One `numeric_tolerance` per test can't express agreement between corr
 ## Decision
 
 1. **Per-key comparators.** `evaluation.compare` in `test.yaml` names a comparator for an output key, applied wherever that key is compared, in either mode. Keys without one are compared as now. Only the checker reads it (ADR 0021).
-2. **A fixed set, owned by the checker:** tolerances and agreement metrics (Jaccard, Spearman, adjusted Rand index). Adding one is a pull request to the standard, with a test.
+2. **A fixed set, owned by the checker:** tolerances and agreement metrics (Jaccard, Spearman, adjusted Rand index). Adding one is a pull request to the standard, with a test. A comparator that joins on an id drops unmatched ids. The test sets the minimum share that must match, and an empty expected value is not scored.
 3. **No third mode.** The mode says whether the input meets the protocol's conditions. A comparator only changes how a key is matched, as `numeric_tolerance` already does.
 4. **Each bound states its basis and scope.** `basis` says how the bound was set. `scope` is `seed` (covers the reference implementation's randomness) or `implementation` (covers independent implementations reaching the same conclusion). The validator requires both.
-5. **Each bound must reject something.** Each comparator names a known-wrong result, such as shuffled labels, in a file in the test's directory. Like expected outputs, it is never bundled. The validator scores it against the expected output with the checker's comparator, without running the protocol, and rejects the test if it passes. In a diagnostic outcome it is scored against that outcome's expected output.
-6. **The run record keeps the value.** `run.yaml` records, per test and key, the comparator's metric value and scope, not only pass or fail.
+5. **Each bound must reject something.** Each comparator names the nearest known-wrong result the author can construct, in a file in the test's directory. Like expected outputs, it is never bundled. The validator scores it against the expected output with the checker's comparator, without running the protocol, and rejects the test if it passes. In a diagnostic outcome it is scored against that outcome's expected output.
+6. **The run record keeps the value.** `run.yaml` records, per test and key, the comparator's metric value and scope, not only pass or fail. For a join, it also records the number of ids matched and dropped.
 
 Field names and the comparator list go in `PROTOCOL_STANDARD.md` with the implementation.
 
@@ -32,6 +32,6 @@ Field names and the comparator list go in `PROTOCOL_STANDARD.md` with the implem
 - Protocols with stochastic or implementation-dependent steps, such as clustering, can carry tests.
 - `scope` is what tests an algorithm substitution. How the runner records one, and which tests it is scored against, is #79.
 - Loosening a bound means changing its `basis`, which a reviewer sees.
-- Large outputs, such as embeddings, are still CSV. Declaring a heavy test's cost is a separate issue.
+- Large outputs, such as embeddings, are still CSV. Declaring a heavy test's cost is #82.
 
 Drafted with [Claude Code](https://claude.com/claude-code).
