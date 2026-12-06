@@ -35,5 +35,6 @@ Start from [template.md](template.md). An ADR records what was decided and why. 
 - [0019. Isolate the Executor from the Checker](0019-isolate-the-executor-from-the-checker.md) — amends 0016
 - [0020. Record What Decides a Test Run's Outcome](0020-record-what-decides-a-runs-outcome.md) — amends 0019
 - [0021. Show Every Test of a Protocol the Same Result Shape](0021-show-every-test-the-same-result-shape.md) — amends 0016 and 0019
+- [0022. Compare Outputs That Vary Between Correct Runs](0022-compare-outputs-that-vary-between-correct-runs.md) — amends 0016
 
 
