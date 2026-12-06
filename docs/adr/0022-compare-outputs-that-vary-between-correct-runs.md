@@ -31,7 +31,7 @@ Field names and the comparator list go in `PROTOCOL_STANDARD.md` with the implem
 
 - Protocols with stochastic or implementation-dependent steps, such as clustering, can carry tests.
 - `scope` is what tests an algorithm substitution. How the runner records one, and which tests it is scored against, is #79.
-- Authors write a `basis` and a negative example per bound, so bounds can't be loosened silently.
+- Loosening a bound means changing its `basis`, which a reviewer sees.
 - Large outputs, such as embeddings, are still CSV. Declaring a heavy test's cost is a separate issue.
 
 Drafted with [Claude Code](https://claude.com/claude-code).
