@@ -1,6 +1,6 @@
 # 0022. Compare Outputs That Vary Between Correct Runs
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-05
 - **Deciders:** Levi Waldron, Otto Infield-Harm
 
