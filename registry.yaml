@@ -5,3 +5,9 @@ registries:
     trust_tier: 4
     approved_by: levi-waldron
     registered_date: 2026-09-11
+  - name: lwaldron/sc-agent-protocols
+    description: "Single-cell analysis protocols, written for ports to several toolkits"
+    index_url: https://raw.githubusercontent.com/lwaldron/sc-agent-protocols/main/PROTOCOLS.yaml
+    trust_tier: 4
+    approved_by: levi-waldron
+    registered_date: 2026-12-06
