@@ -3,9 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Agent Protocols Browser</title>
-<meta name="description" content="Search and browse AI agent-compatible scientific protocols across the protocol federation.">
+<title>Agent Protocols</title>
+<meta name="description" content="Search protocols that an AI agent can follow, across all registered repositories.">
 
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
 <link rel="stylesheet" href="style.css">
 <script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t;else if(matchMedia("(prefers-color-scheme: dark)").matches)document.documentElement.dataset.theme="dark"}catch(e){}</script>
 </head>
@@ -30,13 +31,12 @@
   <div class="wrap">
 
     <div class="hero">
-      <p class="ticker" aria-hidden="true"><span class="prompt">$</span> <span id="tk">agent run protocol.md</span><span class="caret"></span></p>
-      <h1>Scientific protocols.<br><span>Ready for agents.</span></h1>
-      <p class="sub">Search and browse reviewed, machine-readable protocols across the whole federation.</p>
+      <h1>Agent Protocols</h1>
+      <p class="sub">Find a protocol by name, tag, package or author. Each one is written so an agent can run it.</p>
       <div class="searchrow">
         <label class="sr-only" for="q">Search protocols</label>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="q" type="search" placeholder="Search name, description, tags, packages, authors…" autocomplete="off" autofocus>
+        <input id="q" type="search" placeholder="Search protocols" autocomplete="off" autofocus>
         <kbd aria-hidden="true">/</kbd>
       </div>
       <div class="stats" id="stats"></div>
@@ -73,9 +73,9 @@
 </main>
 
 <footer class="wrap foot">
-  <p>Data is read live from each registry's <code>PROTOCOLS.yaml</code>, discovered via the federation
+  <p>This page reads each registry's <code>PROTOCOLS.yaml</code> directly, using the list in
   <a href="https://github.com/waldronlab/agent-protocol-standard/blob/main/registry.yaml">registry.yaml</a>.
-  This page is static; no server or build step.</p>
+  It's a static page with no server behind it.</p>
 </footer>
 
 <script src="vendor/js-yaml.min.js"></script>
