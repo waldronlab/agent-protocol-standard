@@ -19,12 +19,12 @@ Issue #86. ADR 0016 requires `evaluation.mode` in every `test.yaml`. The validat
 
 ## Alternatives Considered
 
-- **Remove `mode`.** Rejected: every existing test would need an edit, for no gain over ignoring a field that agrees.
+- **Remove `mode`.** Rejected: every existing test would need an edit, and a stated mode that the validator checks against the test does no harm.
 - **Rename `exact`.** Rejected: a new name would still repeat what the block says.
 
 ## Consequences
 
 - The simplest test is `name`, `description`, `inputs` and `expected_outputs`.
-- The checker and the run record are unchanged, since the kind of test is still known.
+- The checker and the run record are unchanged, since the kind of test is still known. The executor never saw the mode (ADR 0021) and still doesn't.
 
 Drafted with [Claude Code](https://claude.com/claude-code).
