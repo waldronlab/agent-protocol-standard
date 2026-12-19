@@ -1,6 +1,6 @@
 # 0023. Derive the Evaluation Mode from the Test
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 - **Deciders:** Levi Waldron, Otto Infield-Harm
 
