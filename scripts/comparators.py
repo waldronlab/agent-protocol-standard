@@ -73,10 +73,18 @@ def deviation(actual: Decimal, expected: Decimal, relative: bool) -> float:
         return 0.0 if actual == expected else math.inf
     diff = abs(Fraction(actual) - Fraction(expected))
     if not relative:
-        return float(diff)
+        return _as_float(diff)
     if expected == 0:
         return 0.0 if diff == 0 else math.inf
-    return float(diff / abs(Fraction(expected)))
+    return _as_float(diff / abs(Fraction(expected)))
+
+
+def _as_float(q: Fraction) -> float:
+    """q as a float for the run record; a deviation too large for a float is recorded as infinite."""
+    try:
+        return float(q)
+    except OverflowError:
+        return math.inf
 
 
 def _is_number(v) -> bool:
@@ -382,7 +390,15 @@ def score_column(comp, expected_path: Path, actual_path: Path, where: str):
     if comp.metric == "spearman":
         score["value"] = spearman([Fraction(e) for e, _ in numbers], [Fraction(a) for _, a in numbers])
     elif numbers:
-        score["value"] = max(deviation(a, e, comp.metric == "relative_tolerance") for e, a in numbers)
+        # Pass or fail is decided exactly, as for compare_values; the float is only what is recorded.
+        relative = comp.metric == "relative_tolerance"
+        score["value"] = max(deviation(a, e, relative) for e, a in numbers)
+        tol = Decimal(repr(comp.tolerance))
+        if all(within(a, e, tol, relative) for e, a in numbers):
+            return failures, score
+        kind = comp.metric.replace("_tolerance", "")
+        return failures + [f"{where}: largest {kind} deviation {score['value']:.6g} exceeds the tolerance "
+                           f"{comp.tolerance}"], score
     return failures + _bound_failure(comp, score["value"], where), score
 
 

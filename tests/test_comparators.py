@@ -218,6 +218,27 @@ def test_tolerance_on_a_column_records_the_largest_deviation(tmp_path):
     assert score["value"] == float("inf") and "exceeds the tolerance" in failures[0]
 
 
+def test_tolerance_on_a_column_decides_exactly(tmp_path):
+    # The float deviation is what is recorded; whether it passes is decided on the digits written.
+    exp = write(tmp_path / "e.csv", "id,v\na,0\nb,1\n")
+    c = Comparator(**comp(metric="absolute_tolerance", column="v", min=None, tolerance=0.1, min_matched=1))
+    assert cmp.score_column(c, exp, write(tmp_path / "a.csv", "id,v\na,0.1\nb,1\n"), "k")[0] == []
+    failures, _ = cmp.score_column(c, exp, write(tmp_path / "b.csv", "id,v\na,0.1000000000000000000001\nb,1\n"), "k")
+    assert "exceeds the tolerance" in failures[0]
+
+
+@pytest.mark.parametrize("actual", ["1" + "0" * 400, "-1.7e308"])
+def test_a_deviation_too_large_for_a_float_fails_rather_than_raises(tmp_path, actual):
+    expected = "1.7e308" if actual.startswith("-") else "0"
+    c = Comparator(**comp(metric="absolute_tolerance", column="v", min=None, tolerance=1, min_matched=1))
+    failures, score = cmp.score_column(c, write(tmp_path / "e.csv", f"id,v\na,{expected}\nb,1\n"),
+                                       write(tmp_path / "a.csv", f"id,v\na,{actual}\nb,1\n"), "k")
+    assert score["value"] == float("inf") and "exceeds the tolerance" in failures[0]
+    v = Comparator(**comp(metric="absolute_tolerance", column=None, min=None, min_matched=None, tolerance=1,
+                          known_wrong=5))
+    failures, score = cmp.score_value(v, float(expected), int(actual) if "e" not in actual else float(actual), "k")
+    assert failures and score["value"] == float("inf")
+
 def test_tolerance_on_values():
     c = Comparator(**comp(metric="relative_tolerance", column=None, min=None, min_matched=None, tolerance=0.1,
                           known_wrong=0))
@@ -349,6 +370,22 @@ def test_shape_scores_a_remote_known_wrong(crepo, tmp_path, capsys, monkeypatch)
     assert checker.main(["--shape", str(tests), str(tmp_path / "r")]) == 2
     assert "known_wrong passes" in capsys.readouterr().err
 
+
+def test_shape_reports_a_malformed_remote_expected_table(crepo, tmp_path, capsys, monkeypatch):
+    data = b"cell,qc_pass,cluster\nc1,TRUE\n"
+    import hashlib
+    edit_test(crepo, lambda d: d["expected_outputs"].update(
+        cells={"url": "https://example.org/cells.csv", "sha256": hashlib.sha256(data).hexdigest()}))
+    write(crepo / "protocols/example-protocol/tests/clusters/cells_wrong.csv", CELLS)
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return data
+    monkeypatch.setattr(checker.urllib.request, "urlopen", lambda url: Resp())
+    tests = crepo / "protocols/example-protocol/tests"
+    assert checker.main(["--shape", str(tests), str(tmp_path / "r")]) == 2
+    assert "the expected table is malformed" in capsys.readouterr().err
 
 def test_shape_hides_the_comparators(crepo, tmp_path, capsys):
     tests = crepo / "protocols/example-protocol/tests"

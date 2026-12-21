@@ -346,7 +346,7 @@ evaluation:                         # optional; read by the checker only
 *   `expected_outputs`: (Mapping) Values and files a correct execution produces. Keys are the
     quantities the protocol says to record, each declared in `outputs.yaml`.
 *   `evaluation`: (Mapping, optional) `numeric_tolerance` is an absolute tolerance applied to every
-    numeric comparison, default `0`. `compare` names a comparator per output key (see
+    numeric comparison a comparator does not cover, default `0`. `compare` names a comparator per output key (see
     [Comparators](#comparators)). `mode` is optional and derived from the test (ADR 0023): a test with
     top-level `expected_outputs` is `exact`, a test with `accepted_outcomes` is `diagnostic`, and a
     test has exactly one of the two. Where `mode` is given, it must agree.
@@ -571,7 +571,7 @@ every test ran and passed, 1 when any failed, and 3 when none failed but at leas
 including when nothing was compared; each writes the record. Exit 2 is a contract error, which
 writes no record, so it can be corrected and the run checked. Its comparison rules:
 
-*   Numbers match within `numeric_tolerance`. Strings, booleans and nulls match exactly. Lists match
+*   Numbers match within `numeric_tolerance`, unless a comparator covers the key. Strings, booleans and nulls match exactly. Lists match
     element by element, in order. At the top level of `result.yaml`, a key missing from the result
     fails and a key present only in the result is ignored, so an executor may record more than the
     test asks. A nested mapping must have exactly the expected key set, because its membership is
@@ -616,7 +616,7 @@ executor:
     skill: test-protocol 0.5.0  # name and version, for kind: skill
   prompt: |                     # verbatim text that started the run
     Run the tests for independent-filtering-variance.
-checker: check_test_result.py 0.5.0
+checker: check_test_result.py 0.6.0
 tests:
   - name: variance_rows
     id: test_02                 # the test's directory in the bundle, when there was one

@@ -699,7 +699,11 @@ def check_remote_known_wrong(cases: list, results_dir: Path):
                     continue
                 where = f"tests/{test_dir.name}/test.yaml: evaluation.compare.{key}"
                 expected_path = resolve_expected_file(test_dir, results_dir, ref)
-                header, rows = read_csv(expected_path)
+                try:
+                    header, rows = read_csv(expected_path)
+                except comparators.TableError as e:
+                    problems.append(f"{where}: the expected table is malformed: {e}")
+                    continue
                 found = comparators.problems_with_expected(comp, comparators.expected_column(comp, header, rows, where))
                 problem = (f"the expected column '{comp.column}' cannot be scored: {found[0]}" if found else
                            comparators.known_wrong_problem(comp, expected_path, test_dir / comp.known_wrong["path"], key))

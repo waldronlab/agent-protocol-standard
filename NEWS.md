@@ -18,6 +18,8 @@
   * `run.yaml` lists each comparator's value, scope, and matched and dropped
     counts under `compare` in the test's entry.
   * Existing tests are unchanged.
+  * The `validate-protocol` skill 0.1.2 lists the validator's comparator
+    messages.
 
 * `evaluation.mode` is optional (ADR 0023). A test with top-level
   `expected_outputs` is exact, one with `accepted_outcomes` is diagnostic, and
