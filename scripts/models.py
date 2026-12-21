@@ -306,6 +306,15 @@ def _check_supported_values(obj: Any, where: str, section: bool = False):
         )
 
 
+def _has_number(v: Any) -> bool:
+    """Whether a value, or anything inside a list or mapping, is a number."""
+    if isinstance(v, dict):
+        return any(_has_number(x) for x in v.values())
+    if isinstance(v, list):
+        return any(_has_number(x) for x in v)
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def _check_no_reserved(mapping: Dict, where: str):
     for k in RESERVED_RESULT_KEYS:
         if k in mapping:
@@ -525,6 +534,9 @@ class ProtocolTest(BaseModel):
                                          "'column' it scores")
                 elif comp.column is not None:
                     raise ValueError(f"{where}: '{key}' is not a table, so 'column' does not apply")
+                elif comp.metric in TOLERANCE_METRICS and not _has_number(v):
+                    raise ValueError(f"{where}: {comp.metric} compares numbers, and the expected '{key}' "
+                                     "holds none")
                 elif comp.metric == 'jaccard' and not isinstance(v, list):
                     raise ValueError(f"{where}: jaccard scores a list, but '{key}' is expected as {value_type(v)}")
                 elif comp.metric == 'jaccard' and not v:

@@ -501,7 +501,8 @@ remote, the validator does not download it and says so; `check_test_result.py --
 known-wrong result and refuses to shape the run if it passes.
 
 The validator also rejects a comparator whose key no expected output of the test holds, a
-`column` the header does not have or that is the row identifier, an expected column with a repeated
+tolerance on an expected value that holds no number, a `column` the header does not have or that
+is the row identifier, an expected column with a repeated
 id, and an expected column on which the metric is undefined: fewer than two scored values for
 `spearman` or `adjusted_rand_index`, all values equal for `spearman`, or one label or a label per
 id for `adjusted_rand_index`. A result on which the metric is undefined fails the key.

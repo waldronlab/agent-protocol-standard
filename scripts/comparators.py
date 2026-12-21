@@ -401,8 +401,8 @@ def known_wrong_problem(comp, expected, known_wrong, where: str, test_dir: Path 
     else:
         failures, score = score_value(comp, expected, known_wrong, where)
     if not failures:
-        return (f"known_wrong passes, with {comp.metric} {score['value']:.6g}; the bound rejects nothing it "
-                "was tested against")
+        value = "no value" if score["value"] is None else f"{comp.metric} {score['value']:.6g}"
+        return f"known_wrong passes, with {value}; the bound rejects nothing it was tested against"
     if score["value"] is None or not _bound_failure(comp, score["value"], where):
         return f"known_wrong must fail on {comp.metric}, but fails because: {failures[0]}"
     return None

@@ -128,10 +128,29 @@ def test_mode_is_derived_and_evaluation_may_be_left_out():
      "is a value, not a file"),
     ({"top": comp(metric="jaccard", column=None, min_matched=None, known_wrong="A")}, "jaccard scores a list"),
     ({"outcome": comp()}, "reserved"),
+    ({"n": comp(metric="absolute_tolerance", column=None, min=None, min_matched=None, tolerance=0.1,
+                known_wrong=1)}, None),
 ])
 def test_compare_fits_the_expected_value(compare, message):
+    if message is None:
+        ProtocolTest(**exact(evaluation={"compare": compare}))
+        return
     with pytest.raises(ValidationError, match=message):
         ProtocolTest(**exact(evaluation={"compare": compare}))
+
+
+@pytest.mark.parametrize("expected", ["text", True, [], {}, ["a", {"b": None}]])
+def test_a_tolerance_needs_a_number_to_compare(expected):
+    tol = comp(metric="absolute_tolerance", column=None, min=None, min_matched=None, tolerance=0.1,
+               known_wrong=expected)
+    with pytest.raises(ValidationError, match="compares numbers, and the expected 'x' holds none"):
+        ProtocolTest(**exact(expected_outputs={"x": expected}, evaluation={"compare": {"x": tol}}))
+
+
+def test_known_wrong_with_no_value_is_reported_not_raised():
+    c = Comparator(**comp(metric="absolute_tolerance", column=None, min=None, min_matched=None, tolerance=0.1,
+                          known_wrong="text"))
+    assert "known_wrong passes, with no value" in cmp.known_wrong_problem(c, "text", "text", "k")
 
 
 # ---------------------------------------------------------------------------
