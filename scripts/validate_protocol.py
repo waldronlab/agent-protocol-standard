@@ -129,7 +129,65 @@ def check_test_outputs(test_dir, case, specs):
     return errors
 
 
-def validate_tests_dir(protocol_dir):
+def check_comparators(test_dir, case, specs, notes=None):
+    """Each comparator against the files it reads (ADR 0022): a column the expected table has, not its
+    identifier; an expected column the metric can score; and a known-wrong result that reaches the
+    match share and falls outside the bound. A remote expected file is not read here: --shape scores
+    its known-wrong result, and a note says so."""
+    import comparators
+    test_dir = Path(test_dir)
+    label = f"tests/{test_dir.name}/test.yaml"
+    errors = []
+    for key, comp in (case.evaluation.compare or {}).items():
+        where = f"{label}: evaluation.compare.{key}"
+        spec = specs.get(key)
+        if comp.column is not None and isinstance(spec, TableSpec) and isinstance(spec.header, list):
+            if comp.column not in spec.header:
+                errors.append(f"{where}: column '{comp.column}' is not in the header tests/outputs.yaml gives, "
+                              f"{spec.header}")
+                continue
+            if spec.header.index(comp.column) == 0:
+                errors.append(f"{where}: column '{comp.column}' is the row identifier, which is not scored")
+                continue
+        wrong = comp.known_wrong
+        if comp.column is not None:
+            wrong_path = test_dir / wrong['path']
+            if not wrong_path.is_file():
+                errors.append(f"{where}: known_wrong names '{wrong['path']}', which does not exist in tests/{test_dir.name}/")
+                continue
+        for section, expected, _ in case.expectation_sections():
+            if key not in expected:
+                continue
+            at = f"{where} ({section})" if section != "expected_outputs" else where
+            value = expected[key]
+            if comp.column is not None:
+                ref = FileRef(**value)
+                if ref.path is None:
+                    if notes is not None:
+                        notes.append(f"{at}: the expected file is remote, so its known-wrong result is scored "
+                                     "by check_test_result.py --shape, not here")
+                    continue
+                value, wrong_value = test_dir / ref.path, wrong_path
+            else:
+                wrong_value = wrong
+            try:
+                if comp.column is not None:
+                    header, rows = comparators.read_csv(value)
+                    problems = comparators.problems_with_expected(
+                        comp, comparators.expected_column(comp, header, rows, at))
+                    if problems:
+                        errors.append(f"{at}: the expected column '{comp.column}' cannot be scored: {problems[0]}")
+                        continue
+                problem = comparators.known_wrong_problem(comp, value, wrong_value, key)
+            except (comparators.ContractError, comparators.TableError) as e:
+                errors.append(f"{at}: {e}")
+                continue
+            if problem:
+                errors.append(f"{at}: {problem}")
+    return errors
+
+
+def validate_tests_dir(protocol_dir, notes=None):
     """Validate protocols/<name>/tests/ if present. Returns (number of tests, [errors])."""
     tests_dir = Path(protocol_dir) / "tests"
     if not tests_dir.exists():
@@ -161,7 +219,8 @@ def validate_tests_dir(protocol_dir):
     errors.extend(errs)
     if specs is not None:
         for entry, case in loaded:
-            errors.extend(check_test_outputs(entry, case, specs))
+            found = check_test_outputs(entry, case, specs)
+            errors.extend(found or check_comparators(entry, case, specs, notes))
     return count, errors
 
 def strip_frontmatter_and_code(lines):
@@ -538,7 +597,10 @@ def validate_protocol(file_path, protocols_dir, this_repository=None):
                             f"'{dep_path}' declares version '{dep_version}'; the pin is exact, so update the pin"
                         )
 
-    n_tests, test_errors = validate_tests_dir(os.path.dirname(file_path))
+    test_notes = []
+    n_tests, test_errors = validate_tests_dir(os.path.dirname(file_path), test_notes)
+    for note in test_notes:
+        print(f"  [INFO] {note}")
     errors.extend(test_errors)
 
     for msg in errors:

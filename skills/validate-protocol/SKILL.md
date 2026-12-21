@@ -154,7 +154,7 @@ which conditions are *must* or *should*, and what a step does are the author's.
 | `names 'X', which does not exist in tests/Y/` | judgement | The file is missing or the path is wrong. |
 | `no test.yaml; every directory under tests/ is a test` / `tests/ exists but contains no tests` | judgement | Remove the directory or write the test. |
 | `unsupported value of type date` or `datetime` | mechanical | Quote the text exactly as written in the file so YAML reads it as a string. |
-| Any other `test.yaml` schema message: `missing required field`, `needs evidence`, `a test that checks nothing is invalid`, `must be a CSV table`, `may not use the reserved key`, `'expected_warning' must not be blank`, `a file is either {path} or {url, sha256}`, `header rule is declared once, in tests/outputs.yaml`, `is a refusal, which produces none of the protocol's outputs`, `'expected_reason' must not be blank`, `mode 'diagnostic' puts expectations under each accepted outcome` | judgement | Each is a statement about what the test expects. Quote the message and stop. |
+| Any other `test.yaml` schema message: `missing required field`, `needs evidence`, `a test that checks nothing is invalid`, `must be a CSV table`, `may not use the reserved key`, `'expected_warning' must not be blank`, `a file is either {path} or {url, sha256}`, `header rule is declared once, in tests/outputs.yaml`, `is a refusal, which produces none of the protocol's outputs`, `'expected_reason' must not be blank`, `not both`, `disagrees with the test`, any message naming `evaluation.compare` or `known_wrong` | judgement | Each is a statement about what the test expects. Quote the message and stop. |
 
 ### 4. Apply the mechanical fixes
 

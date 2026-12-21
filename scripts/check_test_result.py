@@ -24,12 +24,9 @@ the only thing that decides pass or fail.
 """
 import sys
 import os
-import csv
 import hashlib
 import random
 import shutil
-from decimal import Decimal, InvalidOperation
-from fractions import Fraction
 import subprocess
 import urllib.request
 import http.client
@@ -44,12 +41,16 @@ from models import (  # noqa: E402
     RESERVED_RESULT_KEYS, RESERVED_RUN_RECORD_KEYS,
 )
 from validate_protocol import (  # noqa: E402
-    load_test_case, extract_frontmatter, load_outputs, check_test_outputs, OUTPUTS_FILE,
+    load_test_case, extract_frontmatter, load_outputs, check_test_outputs, check_comparators, OUTPUTS_FILE,
+)
+import comparators  # noqa: E402
+from comparators import (  # noqa: E402
+    ContractError, read_csv, compare_table, compare_values,
 )
 from repo_utils import parse_repository_url  # noqa: E402
 
 CHECKER_NAME = "check_test_result.py"
-CHECKER_VERSION = "0.5.0"
+CHECKER_VERSION = "0.6.0"
 RUN_RECORD_VERSION = 1
 SOURCE_FILE = "source.yaml"
 EXECUTOR_FILE = "executor.yaml"
@@ -62,14 +63,6 @@ BUNDLE_INPUTS = "inputs"
 BUNDLE_PROTOCOLS = "protocols"
 BUNDLE_RESULTS = "results"
 UNREADABLE_MARKER = b"<unreadable>"
-
-
-class ContractError(Exception):
-    """The inputs do not meet the contract; nothing was compared."""
-
-
-class TableError(Exception):
-    """A CSV file is not a well-formed table."""
 
 
 # ---------------------------------------------------------------------------
@@ -104,7 +97,8 @@ def load_tests(tests_dir: Path, only: str = None):
         errors.extend(errs)
     if specs is not None:
         for entry, case in cases:
-            errors.extend(check_test_outputs(entry, case, specs))
+            found = check_test_outputs(entry, case, specs)
+            errors.extend(found or check_comparators(entry, case, specs))
     if errors:
         raise ContractError("tests do not conform to the schema:\n  " + "\n  ".join(errors))
     if only is not None and not cases:
@@ -441,158 +435,74 @@ def resolve_expected_file(test_dir: Path, results_dir: Path, ref: FileRef) -> Pa
     return target
 
 
-def read_csv(path: Path):
-    """Header and rows of a CSV table. Raises TableError when it is not a table."""
-    try:
-        with path.open(newline="", encoding="utf-8") as f:
-            rows = list(csv.reader(f, strict=True))  # strict: an unterminated quote is an error
-    except (OSError, UnicodeDecodeError, csv.Error) as e:
-        raise TableError(f"{path}: {e}")
-    if not rows:
-        raise TableError(f"{path} is empty; a table needs a header row")
-    width = len(rows[0])
-    for i, r in enumerate(rows[1:], start=1):
-        if len(r) != width:
-            raise TableError(f"{path} row {i} has {len(r)} cells but the header has {width}")
-    return rows[0], rows[1:]
-
-
-def _as_number(s: str):
-    """A CSV cell as a Decimal, exact to the digits written, or None if it is not a number.
-    NaN parses as a number so that it can fail the comparison rather than match as a string."""
-    s = s.strip()
-    if s == "":
-        return None
-    try:
-        return Decimal(s)
-    except InvalidOperation:
-        return None
-
-
-def _within(actual: Decimal, expected: Decimal, tol: Decimal) -> bool:
-    if actual.is_nan() or expected.is_nan():
-        return False
-    if actual.is_infinite() or expected.is_infinite():
-        return actual == expected
-    # Exact rational arithmetic: the Decimal context would round a boundary difference.
-    return abs(Fraction(actual) - Fraction(expected)) <= Fraction(tol)
-
-
 # ---------------------------------------------------------------------------
 # Comparison
 # ---------------------------------------------------------------------------
 
-def compare_table(expected_path: Path, actual_path: Path, tol: float, where: str):
-    failures = []
+def result_file(actual, where: str, result_dir: Path):
+    """(path, failures): the file a result slot names, which must exist inside the result directory."""
+    if not (isinstance(actual, dict) and isinstance(actual.get("path"), str)):
+        return None, [f"{where}: expected a file slot {{path: ...}}, found {actual!r}"]
+    actual_path = result_dir / actual["path"]
     try:
-        exp_header, exp_rows = read_csv(expected_path)
-    except TableError as e:
-        raise ContractError(f"expected table is malformed: {e}")  # the test is broken, not the result
-    try:
-        act_header, act_rows = read_csv(actual_path)
-    except TableError as e:
-        return [f"{where}: result table is malformed: {e}"]
-    dtol = Decimal(repr(tol))
-    if exp_header != act_header:
-        failures.append(f"{where}: header is {act_header}, expected {exp_header}")
-        return failures
-    if len(exp_rows) != len(act_rows):
-        failures.append(f"{where}: {len(act_rows)} data rows, expected {len(exp_rows)}")
-        return failures
-    for i, (e, a) in enumerate(zip(exp_rows, act_rows), start=1):
-        if len(e) != len(a):
-            failures.append(f"{where} row {i}: {len(a)} cells, expected {len(e)}")
-            continue
-        for j, (ec, ac) in enumerate(zip(e, a)):
-            cell = f"{where} row {i} column '{exp_header[j]}'"
-            if j == 0 or _as_number(ec) is None:
-                if ec != ac:
-                    failures.append(f"{cell}: '{ac}', expected '{ec}'")
-            else:
-                an = _as_number(ac)
-                if an is None or not _within(an, _as_number(ec), dtol):
-                    failures.append(f"{cell}: '{ac}', expected {ec} within {tol}")
-    return failures
-
-
-def _is_number(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+        actual_path.resolve().relative_to(result_dir.resolve())
+    except ValueError:
+        # Lexical '..' and symlinks alike: a result file is produced inside the result
+        # directory, or it is not a result.
+        return None, [f"{where}: result file '{actual['path']}' resolves outside the result directory"]
+    if not actual_path.is_file():
+        return None, [f"{where}: result file '{actual['path']}' does not exist in {result_dir}"]
+    return actual_path, []
 
 
 def compare_value(expected, actual, tol: float, where: str, test_dir: Path, result_dir: Path,
                   results_dir: Path):
-    """Return a list of failure messages; empty means match."""
+    """Return a list of failure messages; empty means match. The default rules."""
+    def file_cmp(exp, act, w):
+        actual_path, failures = result_file(act, w, result_dir)
+        if failures:
+            return failures
+        return compare_table(resolve_expected_file(test_dir, results_dir, FileRef(**exp)), actual_path, tol, w)
+    return compare_values(expected, actual, tol, where, file_cmp)
+
+
+def score_key(comp, expected, actual, where: str, test_dir: Path, result_dir: Path, results_dir: Path):
+    """(failures, score) for a key with a comparator. The score goes into run.yaml."""
     if is_file_mapping(expected):
-        ref = FileRef(**expected)
-        if not (isinstance(actual, dict) and isinstance(actual.get("path"), str)):
-            return [f"{where}: expected a file slot {{path: ...}}, found {actual!r}"]
-        actual_path = result_dir / actual["path"]
-        try:
-            actual_path.resolve().relative_to(result_dir.resolve())
-        except ValueError:
-            # Lexical '..' and symlinks alike: a result file is produced inside the result
-            # directory, or it is not a result.
-            return [f"{where}: result file '{actual['path']}' resolves outside the result directory"]
-        if not actual_path.is_file():
-            return [f"{where}: result file '{actual['path']}' does not exist in {result_dir}"]
-        return compare_table(resolve_expected_file(test_dir, results_dir, ref), actual_path, tol, where)
-    if isinstance(expected, dict):
-        if not isinstance(actual, dict):
-            return [f"{where}: expected a mapping, found {_type_name(actual)}"]
-        failures = []
-        missing = [k for k in expected if k not in actual]
-        extra = [k for k in actual if k not in expected]
-        if missing:
-            failures.append(f"{where}: missing keys {missing}")
-        if extra:
-            failures.append(f"{where}: unexpected keys {extra}")
-        for k in expected:
-            if k in actual:
-                failures += compare_value(expected[k], actual[k], tol, f"{where}.{k}",
-                                          test_dir, result_dir, results_dir)
-        return failures
-    if isinstance(expected, list):
-        if not isinstance(actual, list):
-            return [f"{where}: expected a list, found {_type_name(actual)}"]
-        if len(expected) != len(actual):
-            return [f"{where}: {len(actual)} elements, expected {len(expected)}: {actual!r} vs {expected!r}"]
-        failures = []
-        for i, (e, a) in enumerate(zip(expected, actual)):
-            failures += compare_value(e, a, tol, f"{where}[{i}]", test_dir, result_dir, results_dir)
-        return failures
-    if isinstance(expected, bool) or expected is None or isinstance(expected, str):
-        if type(actual) is not type(expected) or actual != expected:
-            return [f"{where}: {actual!r}, expected {expected!r}"]
-        return []
-    if _is_number(expected):
-        if not _is_number(actual):
-            return [f"{where}: {actual!r}, expected the number {expected!r}"]
-        # Decimals from the written representation, so an int and a float that differ beyond
-        # float precision do not round to equality, and NaN never matches.
-        if not _within(Decimal(repr(actual)), Decimal(repr(expected)), Decimal(repr(tol))):
-            return [f"{where}: {actual!r}, expected {expected!r} within {tol}"]
-        return []
-    return [f"{where}: unsupported expected value {expected!r}"]
+        actual_path, failures = result_file(actual, where, result_dir)
+        if failures:
+            return failures, {"key": where, "metric": comp.metric, "scope": comp.scope, "column": comp.column,
+                              "value": None}
+        expected_path = resolve_expected_file(test_dir, results_dir, FileRef(**expected))
+        return comparators.score_column(comp, expected_path, actual_path, where)
+    return comparators.score_value(comp, expected, actual, where)
 
 
 def compare_top(expected: dict, result: dict, tol: float, test_dir: Path, result_dir: Path,
-                results_dir: Path):
-    """Top level of result.yaml: missing keys fail, extra keys are ignored."""
+                results_dir: Path, compare: dict = None, scores: list = None):
+    """Top level of result.yaml: missing keys fail, extra keys are ignored. A key with a comparator
+    is scored by it, and its score is appended to scores."""
     failures = []
     for k, e in expected.items():
         if k not in result:
             failures.append(f"{k}: missing from result.yaml")
+        elif compare and k in compare:
+            found, score = score_key(compare[k], e, result[k], k, test_dir, result_dir, results_dir)
+            failures += found
+            if scores is not None:
+                scores.append(score)
         else:
             failures += compare_value(e, result[k], tol, k, test_dir, result_dir, results_dir)
     return failures
 
 
 def outcome_evidence(o, result: dict, observation: str, warnings, tol: float, test_dir: Path,
-                     result_dir: Path, results_dir: Path) -> list:
+                     result_dir: Path, results_dir: Path, compare: dict = None, scores: list = None) -> list:
     """Failures of a result against one accepted outcome; empty means it matched."""
     failures = []
     if o.expected_outputs:
-        failures += compare_top(o.expected_outputs, result, tol, test_dir, result_dir, results_dir)
+        failures += compare_top(o.expected_outputs, result, tol, test_dir, result_dir, results_dir,
+                                compare, scores)
     for k in o.expected_absent or []:
         if k in result:
             failures.append(f"{k}: present in result.yaml, but outcome '{o.label}' requires it absent")
@@ -630,6 +540,8 @@ def check_one(case: ProtocolTest, test_dir: Path, result_dir: Path, results_dir:
         return entry
 
     tol = case.evaluation.numeric_tolerance
+    compare = case.evaluation.compare
+    scores = []
     warnings = result.get("warnings")
     warnings_ok = warnings is None or (isinstance(warnings, list) and all(isinstance(w, str) for w in warnings))
     failures = [] if warnings_ok else ["warnings: must be a list of strings"]
@@ -645,7 +557,8 @@ def check_one(case: ProtocolTest, test_dir: Path, result_dir: Path, results_dir:
             failures.append(f"outcome: '{kind}', but this test's input meets the protocol's conditions; "
                             "expected 'completed'")
         else:
-            failures += compare_top(case.expected_outputs, result, tol, test_dir, result_dir, results_dir)
+            failures += compare_top(case.expected_outputs, result, tol, test_dir, result_dir, results_dir,
+                                    compare, scores)
     else:
         candidates = case.outcomes_of_kind(kind)
         if not candidates:
@@ -653,11 +566,16 @@ def check_one(case: ProtocolTest, test_dir: Path, result_dir: Path, results_dir:
             failures.append(f"outcome: '{kind}', but this test accepts only {kinds}")
         attempts = []
         for o in candidates:
+            tried = []
             found = outcome_evidence(o, result, observation, warnings if warnings_ok else None, tol,
-                                     test_dir, result_dir, results_dir)
+                                     test_dir, result_dir, results_dir, compare, tried)
+            for score in tried:
+                score["outcome"] = o.label
             if not found:
                 entry["outcome"] = o.label
+                scores = tried  # the scores of the outcome that matched
                 break
+            scores += tried
             attempts.append((o.label, found))
         else:
             # Several outcomes of this kind: say why each one did not match.
@@ -666,6 +584,8 @@ def check_one(case: ProtocolTest, test_dir: Path, result_dir: Path, results_dir:
     entry["result"] = "pass" if not failures else "fail"
     if failures:
         entry["failures"] = failures
+    if scores:
+        entry["compare"] = scores
     return entry
 
 
@@ -765,6 +685,30 @@ def build_run_record(fm: dict, source: dict, executor: dict, tests: list, checke
 # Commands
 # ---------------------------------------------------------------------------
 
+def check_remote_known_wrong(cases: list, results_dir: Path):
+    """Score each comparator's known-wrong result against a remote expected file, which the validator
+    does not download. Raises ContractError if one does not show that its bound rejects something."""
+    problems = []
+    for test_dir, case in cases:
+        for key, comp in (case.evaluation.compare or {}).items():
+            if comp.column is None:
+                continue
+            for section, expected, _ in case.expectation_sections():
+                ref = FileRef(**expected[key]) if key in expected else None
+                if ref is None or ref.path is not None:
+                    continue
+                where = f"tests/{test_dir.name}/test.yaml: evaluation.compare.{key}"
+                expected_path = resolve_expected_file(test_dir, results_dir, ref)
+                header, rows = read_csv(expected_path)
+                found = comparators.problems_with_expected(comp, comparators.expected_column(comp, header, rows, where))
+                problem = (f"the expected column '{comp.column}' cannot be scored: {found[0]}" if found else
+                           comparators.known_wrong_problem(comp, expected_path, test_dir / comp.known_wrong["path"], key))
+                if problem:
+                    problems.append(f"{where}" + (f" ({section})" if section != "expected_outputs" else "") + f": {problem}")
+    if problems:
+        raise ContractError("tests do not conform to the schema:\n  " + "\n  ".join(problems))
+
+
 def cmd_shape(tests_dir: Path, results_dir: Path, only: str = None, bundle_dir: Path = None) -> int:
     protocol_dir = tests_dir.parent
     fm = load_frontmatter(protocol_dir)
@@ -779,6 +723,9 @@ def cmd_shape(tests_dir: Path, results_dir: Path, only: str = None, bundle_dir: 
         test_ids = assign_test_ids(cases)
     snapshot = source_snapshot(protocol_dir)   # refuses a symlink in tests/ before anything is created
     check_dirs_for_shape(protocol_dir, results_dir, bundle_dir)
+    # After the results directory exists, since remote files are cached there. A refusal leaves only
+    # that cache, as a remote input that fails to download does.
+    check_remote_known_wrong(cases, results_dir)
     snapshot["protocol"] = fm.get("name")
     snapshot["taken"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if bundle_dir is not None:
