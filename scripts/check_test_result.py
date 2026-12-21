@@ -356,9 +356,11 @@ def bundle_input_paths(cases: list) -> dict:
             if Path(rel).name != rel or k.startswith(".") or "\\" in k:
                 raise ContractError(f"test '{case.name}' input '{k}' cannot name a file in the bundle; "
                                     "use an input key without path separators or a leading dot")
-            if rel in taken:
-                raise ContractError(f"test '{case.name}' inputs '{taken[rel]}' and '{k}' would both be {rel} in the bundle")
-            taken[rel] = k
+            # Compared without case: on a case-insensitive file system, data.csv and Data.csv are one file.
+            if rel.lower() in taken:
+                raise ContractError(f"test '{case.name}' inputs '{taken[rel.lower()]}' and '{k}' would both be "
+                                    f"{rel} in the bundle on a case-insensitive file system")
+            taken[rel.lower()] = k
             rels[k] = rel
         paths[case.name] = rels
     return paths
@@ -775,8 +777,8 @@ def cmd_shape(tests_dir: Path, results_dir: Path, only: str = None, bundle_dir: 
         dependencies = bundle_dependencies(protocol_dir, fm)
         input_paths = bundle_input_paths(cases)
         test_ids = assign_test_ids(cases)
+    snapshot = source_snapshot(protocol_dir)   # refuses a symlink in tests/ before anything is created
     check_dirs_for_shape(protocol_dir, results_dir, bundle_dir)
-    snapshot = source_snapshot(protocol_dir)
     snapshot["protocol"] = fm.get("name")
     snapshot["taken"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     if bundle_dir is not None:

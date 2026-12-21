@@ -4,6 +4,8 @@
 - **Date:** 2026-09-11
 - **Deciders:** Levi Waldron (User), AI Agent
 
+> **Amended by [ADR-0018](0018-resolve-dependencies-without-the-index.md) (2026-10-23).** The merged index is for discovery only; it is not consulted to resolve a composite's pins.
+
 ## Context and Problem Statement
 
 `registry.yaml` is a flat list. Each entry names a repository, its `index_url`, and the
@@ -59,7 +61,7 @@ registry.
 ### 1. Federation is achieved by choice of root, not by inheritance
 
 The capability the proposal was reaching for already exists.
-`skills/protocol-runner/SKILL.md:28` has the runner read `registry.yaml` from
+`skills/protocol-runner/SKILL.md` (step 1 of discovery) has the runner read `registry.yaml` from
 "whatever repository the user specified", defaulting to this one. Any community can therefore
 publish its own `registry.yaml`, curate it however it likes, and have its users point at it.
 

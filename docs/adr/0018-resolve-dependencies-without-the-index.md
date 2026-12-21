@@ -4,6 +4,9 @@
 - **Date:** 2026-10-23
 - **Deciders:** Levi Waldron
 
+> **Not yet implemented.** The runner skill and the validator still resolve pins as before; the
+> work is tracked in #53–#56 (see NEWS).
+
 ## Context and Problem Statement
 
 A composite pins each constituent in `protocols_used` by `name`, `repository`, and exact

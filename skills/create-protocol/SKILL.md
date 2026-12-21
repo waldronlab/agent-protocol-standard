@@ -1,7 +1,7 @@
 ---
 name: create-protocol
 description: Scaffold a new protocol from the standard's template, fill its frontmatter from the current schema, ask the two citation questions separately, write Materials and Steps, and validate before reporting
-version: 0.1.1
+version: 0.1.2
 category: protocols
 author: waldronlab
 tags: [protocol, authoring, scaffold, frontmatter, citation, validation]
@@ -163,14 +163,13 @@ is one such call. Do not report done while a fixable error remains.
 6. The validator's final run, verbatim.
 7. A closing line naming this skill and its version:
 
-   > 🛠️ Skill executed: `create-protocol` v`0.1.1` (`waldronlab/agent-protocol-standard`)
+   > 🛠️ Skill executed: `create-protocol` v`0.1.2` (`waldronlab/agent-protocol-standard`)
 
 ## Notes
 
 - This skill writes a protocol that does not exist yet. Fixing one that exists is
-  `validate-protocol` (`waldronlab/agent-protocol-standard#37`); bumping a version is
-  `update-protocol` (`waldronlab/agent-protocol-standard#36`). Both are sibling skills in
-  progress, so the names are forward references.
+  `validate-protocol`; bumping a version is `update-protocol`. Both are skills in this
+  repository.
 - The template is the authority on what is optional, and the marker is literal so that deciding
   about it is a search, not a judgement. If a field in `scripts/models.py` has no marked line in
   the template, other than `reviews`, which reviewers add later and a new protocol never carries,

@@ -353,7 +353,7 @@ A **file** is a mapping with exactly one of two shapes: `{path: <relative path>}
 directory with no `..`, or `{url: <https URL>, sha256: <hex digest>}`. A file is always a direct
 value of `inputs` or `expected_outputs`; a file inside a nested mapping or list is rejected. Any
 other string is a literal value, so `data: input.csv` is the string `input.csv`, not a file. The remote form is for
-data too large to commit; the digest is verified after download and a mismatch fails the test. Keep
+data too large to commit; the digest is verified after download, and a mismatch stops the check with a contract error (exit 2), since the test itself is broken. Keep
 local files small. A table's header rule is declared in `outputs.yaml`, not on the file slot.
 
 ### `outputs.yaml`
@@ -528,7 +528,7 @@ protocol_commit: 844ce92        # commit the protocol and tests were read at, fr
 uncommitted: false              # true, with no commit, if the checkout was dirty
 source_digest: sha256:9f2c...   # digest of protocol.md and tests/, from source.yaml
 results_digest: sha256:41d7...  # digest of the results the executor left
-unreadable_results: []          # only present when non-empty: files hashed as <unreadable>
+unreadable_results: [results/t3/out.csv]  # only present when non-empty: files hashed as <unreadable>
 started: 2026-10-18T14:02:11Z   # UTC timestamps, from the executor
 finished: 2026-10-18T14:09:40Z
 shaped: 2026-10-18T14:02:05Z    # UTC timestamps, from the checker: when --shape ran,
@@ -681,6 +681,23 @@ tags: [humann, metaphlan, sgb, pangenome, mash]
 # SGB Genome Aggregation & Subsampling
 
 Download representative isolate genomes and MAGs for MetaPhlAn 4.2 SGBs...
+
+## Materials
+
+- **Software & Repositories:**
+  - `Mash` ([marbl/Mash](https://github.com/marbl/Mash)) — genome distance estimation.
+- **Databases & Reference Data:**
+  - MetaPhlAn 4.2 SGB genome catalog — reference isolate genomes and MAGs.
+
+## Steps
+
+### Step 1: Retrieve SGB genomes
+
+Download every representative isolate genome and MAG for the MetaPhlAn 4.2 SGB definitions...
+
+### Step 2: Subsample overrepresented SGBs
+
+For an SGB with more than 100 member genomes, keep the 100 that maximize pairwise Mash distance...
 
 ## History & Reviews
 <!-- Newest versions at the top -->

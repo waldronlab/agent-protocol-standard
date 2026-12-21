@@ -39,7 +39,7 @@ Run `example-tool --input reads.fastq --output counts.tsv`.
 
 ## Notes
 
-This protocol exists only to exercise `scripts/validate-protocol.R`. It is not a real method.
+This protocol exists only to exercise `scripts/validate_protocol.py`. It is not a real method.
 
 ## History & Reviews
 <!-- Newest versions at the top -->

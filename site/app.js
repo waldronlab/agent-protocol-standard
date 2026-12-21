@@ -45,14 +45,16 @@
   function normalize(p, registryName) {
     var reviews = arr(p.reviews);
     // An approval counts only for the version it reviewed; a later release is not approved by it.
+    // verified-with-benchmark is an approval with evidence, so it counts too.
     var version = str(p.version);
     var approved = reviews.some(function (r) {
-      return r && r.status === 'approved' && str(r.protocol_version) === version;
+      return r && (r.status === 'approved' || r.status === 'verified-with-benchmark') &&
+        str(r.protocol_version) === version;
     });
     var n = {
       raw: p, registry: registryName,
       name: str(p.name), description: str(p.description).replace(/\s+/g, ' ').trim(),
-      version: str(p.version), status: str(p.status) || 'unknown', type: str(p.type) || 'unknown',
+      version: str(p.version), status: str(p.status) || 'unknown', type: str(p.type) || 'atomic',
       category: str(p.category) || 'Uncategorized', date: str(p.date),
       tags: arr(p.tags).map(str), packages: arr(p.key_packages).map(str),
       authors: arr(p.authors).map(function (a) { return a && a.name ? str(a.name) : str(a); }),

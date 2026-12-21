@@ -2,6 +2,22 @@
 
 ## SIGNIFICANT USER-VISIBLE CHANGES
 
+* Small fixes from the 12-21 audit (#91):
+
+  * The validator rejects a ragged expected table and a symlink under
+    `tests/`, which the checker refused only later. Dates must be exactly
+    `YYYY-MM-DD`; Python 3.11+ also accepted `20260115` and `2026-W03-1`.
+  * `--shape` refuses a symlink in `tests/` before creating any directory,
+    and refuses inputs whose bundle file names differ only in case.
+  * `generate_protocols_yaml.py` runs on Python 3.10 again.
+  * The standard's example protocol has `## Materials` and `## Steps`; the
+    template's test uses the protocol's own input name, `counts`.
+  * The site counts a `verified-with-benchmark` review as approval and shows
+    a missing `type` as `atomic`.
+  * Skills: `test-protocol` 0.5.1, `validate-protocol` 0.1.2,
+    `create-protocol` 0.1.2 and `update-protocol` 0.1.1 correct their text.
+    ADRs that were amended now say so at the top.
+
 * Every test of a protocol shows the executor the same result shape (ADR 0021,
   #63). Before, a diagnostic test's shape named its only accepted outcome, such
   as `refused_for_missing_values`, so a pass showed only that the label was

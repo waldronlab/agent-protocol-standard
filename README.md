@@ -5,7 +5,7 @@ This repository defines the standard for AI agent-compatible scientific protocol
 *   [`PROTOCOL_STANDARD.md`](PROTOCOL_STANDARD.md) — the specification a `protocol.md` must conform to.
 *   [`actions/`](actions/) — composite GitHub Actions that validate protocols and generate a repository's `PROTOCOLS.yaml` index.
 *   [`registry.yaml`](registry.yaml) — the federated repositories agents discover protocols from.
-*   [`skills/`](skills/) — the `protocol-runner` agent skill, whose behaviour the standard defines.
+*   [`skills/`](skills/) — agent skills for running, testing, writing and maintaining protocols, starting with `protocol-runner`, whose behaviour the standard defines.
 *   [`docs/adr/`](docs/adr/) — the decisions behind the standard.
 
 This repository hosts no protocols of its own. The Waldron Lab's protocols are in [`waldronlab/agent-protocols`](https://github.com/waldronlab/agent-protocols), an ordinary federation node with no special standing — see [ADR 0006](docs/adr/0006-separate-standard-from-protocol-content.md).
@@ -18,7 +18,7 @@ An "AI Agent Protocol" is related to but different than an [AI Skill](https://gi
 
 *   **AI Skill**: A specific capability given to an AI agent (e.g., how to query a specific biological database, or how to use a particular R package). Skills teach the AI *how* to perform specific actions.
 *   **AI Agent Protocol**: A scientific workflow, experimental plan, or analytical pipeline designed to be executed by or in collaboration with an AI agent. Protocols in this registry are **designed around provenance to published methods**. Protocols:
-    - are formal records providing citation both to primary scientific literature and to publication of protocols (#4). Atomic protocols have a single purpose with a single citation to primary literature; composite protocols may be composed of multiple atomic protocols.
+    - are formal records providing citation both to primary scientific literature and to publication of protocols (#4). Atomic protocols have a single purpose, cite the publication that describes them, and cite at most one paper that first proposed the method; composite protocols may be composed of multiple atomic protocols.
     - will record **human reviews** (#2)
     - may carry **tests** (#3, ADR 0016): known inputs and expected outputs under `tests/`, checked by a deterministic script, so that execution by different AI agents and models can be verified.
 

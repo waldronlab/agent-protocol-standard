@@ -10,7 +10,7 @@ import yaml
 from pydantic import ValidationError
 
 from scripts.models import ProtocolTest
-from scripts.validate_protocol import validate_protocol, load_test_case
+from scripts.validate_protocol import validate_protocol, load_test_case, validate_tests_dir
 from scripts import check_test_result as checker
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -472,6 +472,39 @@ def test_shape_refusal_creates_nothing(repo, tmp_path, capsys):
     assert not inside.exists()
 
 
+def test_shape_refuses_a_symlink_in_tests_before_creating_anything(repo, tmp_path, capsys):
+    basic = repo / "protocols/example-protocol/tests/basic"
+    (basic / "input.csv").rename(basic / "real.csv")
+    (basic / "input.csv").symlink_to("real.csv")
+    results, bundle = tmp_path / "results", tmp_path / "bundle"
+    assert checker.main(["--shape", str(basic.parent), str(results), "--bundle", str(bundle)]) == 2
+    assert "symlink" in capsys.readouterr().err
+    assert not results.exists() and not bundle.exists()
+
+
+def copy_with_tests(tmp_path) -> Path:
+    dst = tmp_path / "protocols" / "example-protocol"
+    shutil.copytree(WITH_TESTS, dst)
+    return dst
+
+
+def test_validator_refuses_a_symlink_in_tests(tmp_path):
+    proto = copy_with_tests(tmp_path)
+    basic = proto / "tests/basic"
+    (basic / "input.csv").rename(basic / "real.csv")
+    (basic / "input.csv").symlink_to("real.csv")
+    _, errors = validate_tests_dir(proto)
+    assert errors == ["tests/basic/input.csv is a symlink; tests/ may not contain symlinks"]
+
+
+def test_validator_refuses_a_ragged_expected_table(tmp_path):
+    proto = copy_with_tests(tmp_path)
+    retained = proto / "tests/basic/retained.csv"
+    retained.write_text(retained.read_text().rstrip("\n") + ",extra\n")
+    _, errors = validate_tests_dir(proto)
+    assert any("'retained_matrix': row" in e and "cells but the header has" in e for e in errors), errors
+
+
 def test_table_width_and_precision(tmp_path):
     exp, act = tmp_path / "exp.csv", tmp_path / "act.csv"
     exp.write_text("id,x\n001,9007199254740993\n")
@@ -877,6 +910,7 @@ def test_bundle_copies_a_verified_remote_input(repo, tmp_path, capsys, monkeypat
     ({"data.csv": {"url": "https://example.org/x/raw", "sha256": "a" * 64}}, "would both be data.csv"),
     ({"a/b": {"path": "input.csv"}}, "input 'a/b' cannot name a file"),
     ({".hidden": {"path": "input.csv"}}, "input '.hidden' cannot name a file"),
+    ({"Data": {"path": "input.csv"}}, "on a case-insensitive file system"),
 ])
 def test_bundle_refuses_input_paths_before_anything_is_created(repo, tmp_path, capsys, inputs, message):
     test_yaml = repo / "protocols/example-protocol/tests/basic/test.yaml"

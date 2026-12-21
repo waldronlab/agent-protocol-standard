@@ -4,6 +4,8 @@
 - **Date:** 2026-10-18
 - **Deciders:** Levi Waldron (User), AI Agent
 
+> **Amended by [ADR-0019](0019-isolate-the-executor-from-the-checker.md) (2026-11-02), [ADR-0021](0021-show-every-test-the-same-result-shape.md) (2026-11-23), [ADR-0022](0022-compare-outputs-that-vary-between-correct-runs.md) (2026-12-05) and [ADR-0023](0023-derive-the-evaluation-mode.md) (2026-12-14).** The executor runs apart from the checker (0019) and is shown one result shape for every test, without the mode or outcome labels (0021). Outputs that vary between correct runs are scored by comparators (0022), and `mode` is derived from the test (0023). The decisions recorded here otherwise stand.
+
 ## Context and Problem Statement
 
 Issue #3 proposed a `tests/` directory beside `protocol.md` so that an execution of a protocol can

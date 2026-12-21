@@ -1,7 +1,7 @@
 ---
 name: validate-protocol
 description: Run the standard's validator on a protocol, fix what is mechanically wrong, and state the judgement calls that remain without guessing at them
-version: 0.1.1
+version: 0.1.2
 category: protocols
 author: waldronlab
 tags: [protocol, validation, conformance, frontmatter, history]
@@ -97,6 +97,7 @@ anything later:
 | `must be a DOI ('10.1000/xyz') or a PubMed ID` | mechanical if the value is a DOI URL, a `doi:` prefix, or `PMID: 123` with a space; else judgement | Strip to the bare form. Free text such as `see the HUMAnN 4 paper` is judgement. Do not look the paper up and fill it in. |
 | `is still the template placeholder '10.0000/replace-with-a-real-doi'` | judgement | For `protocol_citation`: which publication describes these instructions, or the protocol's own `artifact_doi` or `collection_doi` if none does. For `method_origin_citation`: whether the protocol originates a method at all; if not, omit (ADR 0014). |
 | `Dependent protocol 'X' not found at` | judgement | The name, the repository, or the version may be wrong, or the dependency may be missing. List the directories under `protocols/` with similar names. |
+| `'protocols_used' pins 'X' at version 'A' but '…' declares version 'B'; the pin is exact, so update the pin` | judgement | Whether the composite should move to version B, which is `update-protocol`'s job when the dependency was bumped, or the pin was meant for another protocol. |
 | `[WARN] Cannot determine this repository` | mechanical | Set `GITHUB_REPOSITORY` and run again. |
 
 #### Body sections
@@ -184,7 +185,7 @@ failed are listed by name at the end, without fixes; the user asked about one pr
 4. The validator's final run, verbatim, so the reader can see what is still reported.
 5. A closing line naming this skill and its version:
 
-   > 🛠️ Skill executed: `validate-protocol` v`0.1.1` (`waldronlab/agent-protocol-standard`)
+   > 🛠️ Skill executed: `validate-protocol` v`0.1.2` (`waldronlab/agent-protocol-standard`)
 
 ## Notes
 

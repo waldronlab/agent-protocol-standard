@@ -1,7 +1,7 @@
 ---
 name: update-protocol
 description: Bump a protocol's version, record the change in History & Reviews, and update the pin in every composite in the same repository that depends on it
-version: 0.1.0
+version: 0.1.1
 category: protocols
 author: waldronlab
 tags: [protocol, version, history, changelog, composite, dependencies]
@@ -25,8 +25,9 @@ describe it, are the author's.
 - A local checkout of the content repository, with its `protocols/` directory visible.
 - A local checkout of `waldronlab/agent-protocol-standard` for `scripts/validate_protocol.py`,
   with Python 3.10+, `pydantic`, and `pyyaml`.
-- The content repository's `owner/name`, from `GITHUB_REPOSITORY` or the checkout's `origin`
-  remote, for the validator runs in steps 2.7 and 5.
+- The content repository's `owner/name`, passed as `GITHUB_REPOSITORY` to the validator runs in
+  steps 2.7 and 5 (see Notes). Read it from the content checkout's `origin` remote unless that
+  remote is a fork or a mirror.
 
 ## Process
 
@@ -161,7 +162,7 @@ this skill introduced remains.
 5. The validator's final run, verbatim.
 6. A closing line naming this skill and its version:
 
-   > 🛠️ Skill executed: `update-protocol` v`0.1.0` (`waldronlab/agent-protocol-standard`)
+   > 🛠️ Skill executed: `update-protocol` v`0.1.1` (`waldronlab/agent-protocol-standard`)
 
 ## Notes
 

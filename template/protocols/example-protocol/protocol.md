@@ -73,6 +73,9 @@ tool-name --input reads.fastq --output counts.tsv --threshold 0.9
 Say *why* a parameter has the value it has whenever the reason is not obvious. That is the part a
 reader cannot reconstruct from the code.
 
+Name every quantity a test checks. Record `n_retained`, the number of features kept, and write the
+kept rows of `counts` as `retained`, with the same header.
+
 ## Notes
 <!-- Optional, delete if unneeded. -->
 

@@ -4,6 +4,8 @@
 - **Date:** 2026-08-18
 - **Deciders:** Levi Waldron (User), AI Agent
 
+> **Amended by [ADR-0018](0018-resolve-dependencies-without-the-index.md) (2026-10-23).** A composite's pins are resolved from the composite's own snapshot or `source`, not by looking them up in the merged index.
+
 > **Amended by [ADR-0009](0009-name-metadata-fields-by-what-they-identify.md) (2026-09-12).** The field names used below were renamed: `citation` → `method_citation`, `publication_doi` → `protocol_citation`, `protocol_doi` → `artifact_doi`, `repository_doi` → `collection_doi`. The decisions recorded here otherwise stand; the names are preserved as written for the historical record.
 
 

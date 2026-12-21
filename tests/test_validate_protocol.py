@@ -92,8 +92,9 @@ def test_template(capsys):
         protocol_files = list(template_dir.rglob("protocol.md"))
         for p in protocol_files:
             assert not validate_protocol(str(p), str(template_dir))
-            output = capsys.readouterr().out
-            assert "template placeholder" in output
+            errors = [line for line in capsys.readouterr().out.splitlines() if "[ERROR]" in line]
+            # The starter fails on its placeholder citation and nothing else.
+            assert len(errors) == 1 and "template placeholder" in errors[0], errors
 
 
 def test_invalid_reviews_shape_does_not_crash(tmp_path, capsys, monkeypatch):

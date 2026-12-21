@@ -78,7 +78,7 @@ def test_composite_requires_dependencies():
 
 ## Protocol Tests
 
-The `test.yaml` schema is `TestCase` in `scripts/models.py`, beside the frontmatter model, and
+The `test.yaml` schema is `ProtocolTest` in `scripts/models.py`, beside the frontmatter model, and
 `validate_protocol.py` applies it to every `tests/<name>/` under a protocol. `scripts/check_test_result.py`
 is the checker: `--shape` prints what an executor must produce and snapshots the source, `--bundle`
 copies what the executor may see into a directory of its own (ADR 0019), and the plain invocation

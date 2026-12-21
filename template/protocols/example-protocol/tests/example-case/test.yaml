@@ -5,7 +5,7 @@
 name: example-case
 description: One sentence saying what this test exercises.
 inputs:                            # everything the executor is given
-  data: {path: input.csv}          # a file: {path: ...} here, or {url: ..., sha256: ...}
+  counts: {path: input.csv}        # a file: {path: ...} here, or {url: ..., sha256: ...}
   threshold: 0.9                   # the protocol's own parameter names
 expected_outputs:                  # what a correct execution produces; values are withheld from the executor
   n_retained: 2
