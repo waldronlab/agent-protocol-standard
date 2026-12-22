@@ -74,7 +74,7 @@ def completed(label="corrected", **over):
 def test_diagnostic_requires_evidence_and_no_top_level_expectations():
     base = diagnostic(refused())
     ProtocolTest(**base)
-    with pytest.raises(ValidationError, match="under each accepted outcome"):
+    with pytest.raises(ValidationError, match="not both"):
         ProtocolTest(**{**base, "expected_outputs": {"n": 1}})
     with pytest.raises(ValidationError, match="needs evidence"):
         ProtocolTest(**diagnostic(refused(expected_absent=[])))

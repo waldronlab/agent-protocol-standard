@@ -2,6 +2,30 @@
 
 ## SIGNIFICANT USER-VISIBLE CHANGES
 
+* Tests can score outputs that vary between correct runs (ADR 0022, #78,
+  #86). `check_test_result.py` 0.6.0:
+
+  * `evaluation.compare` names a comparator per output key:
+    `absolute_tolerance` or `relative_tolerance` on a value or a table column,
+    `jaccard` on a list, and `spearman` or `adjusted_rand_index` on a table
+    column. A comparator on a table scores one `column`, joins rows on the
+    first column, and requires `min_matched`, the share of scored expected ids
+    the result must match.
+  * Every comparator states its bound's `basis` and `scope` (`seed` or
+    `implementation`) and names a `known_wrong` result. The validator scores
+    it, rejects the test if it passes and otherwise prints its score beside
+    the bound; for a remote expected file, `--shape` scores it.
+  * `run.yaml` lists each comparator's value, scope, and matched and dropped
+    counts under `compare` in the test's entry.
+  * Existing tests are unchanged.
+  * The `validate-protocol` skill 0.1.3 lists the validator's comparator
+    messages.
+
+* `evaluation.mode` is optional (ADR 0023). A test with top-level
+  `expected_outputs` is exact, one with `accepted_outcomes` is diagnostic, and
+  a given `mode` must agree. `evaluation` may be left out. The standard and the
+  template no longer show `mode`.
+
 * Small fixes from the 12-21 audit (#91):
 
   * The validator rejects a ragged expected table and a symlink under

@@ -306,6 +306,15 @@ def _check_supported_values(obj: Any, where: str, section: bool = False):
         )
 
 
+def _has_number(v: Any) -> bool:
+    """Whether a value, or anything inside a list or mapping, is a number."""
+    if isinstance(v, dict):
+        return any(_has_number(x) for x in v.values())
+    if isinstance(v, list):
+        return any(_has_number(x) for x in v)
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def _check_no_reserved(mapping: Dict, where: str):
     for k in RESERVED_RESULT_KEYS:
         if k in mapping:
@@ -374,11 +383,77 @@ class AcceptedOutcome(BaseModel):
         return self
 
 
+TOLERANCE_METRICS = ("absolute_tolerance", "relative_tolerance")
+COLUMN_METRICS = ("spearman", "adjusted_rand_index")
+METRICS = TOLERANCE_METRICS + ("jaccard",) + COLUMN_METRICS
+
+
+class Comparator(BaseModel):
+    """How one output key is scored, in place of the default rules (ADR 0022). Read by the checker
+    only. The validator scores `known_wrong` against the expected value and rejects the test if it
+    passes."""
+    model_config = {'extra': 'forbid'}
+    metric: Literal[METRICS]
+    column: Optional[str] = None
+    tolerance: Optional[float] = None
+    min: Optional[float] = None
+    min_matched: Optional[float] = None
+    scope: Literal['seed', 'implementation']
+    basis: str
+    known_wrong: Any
+
+    @model_validator(mode='before')
+    @classmethod
+    def known_wrong_is_required(cls, data):
+        # Any is satisfied by null, so a missing known_wrong would otherwise pass as None.
+        if isinstance(data, dict) and 'known_wrong' not in data:
+            raise ValueError("'known_wrong' is required: the nearest wrong result the bound must reject (ADR 0022)")
+        return data
+
+    @model_validator(mode='after')
+    def bound_fits_metric(self):
+        import math
+        if not self.basis.strip():
+            raise ValueError("'basis' must say how the bound was set")
+        for f in ('tolerance', 'min', 'min_matched'):
+            v = getattr(self, f)
+            if v is not None and not math.isfinite(v):
+                raise ValueError(f"'{f}' must be a finite number")
+        if self.metric in TOLERANCE_METRICS:
+            if self.tolerance is None or self.tolerance < 0:
+                raise ValueError(f"{self.metric} needs 'tolerance', a number >= 0")
+            if self.min is not None:
+                raise ValueError(f"{self.metric} is bounded by 'tolerance', not 'min'")
+        else:
+            if self.min is None:
+                raise ValueError(f"{self.metric} needs 'min', the lowest passing value")
+            if self.tolerance is not None:
+                raise ValueError(f"{self.metric} is bounded by 'min', not 'tolerance'")
+            low = 0 if self.metric == 'jaccard' else -1
+            if not low <= self.min <= 1:
+                raise ValueError(f"{self.metric} 'min' must be between {low} and 1")
+        if self.metric in COLUMN_METRICS and self.column is None:
+            raise ValueError(f"{self.metric} scores one column of a table; name it with 'column'")
+        if self.metric == 'jaccard' and self.column is not None:
+            raise ValueError("jaccard scores a list value and takes no 'column'")
+        if self.column is not None:
+            if not self.column.strip():
+                raise ValueError("'column' must name a column")
+            if self.min_matched is None or not 0 < self.min_matched <= 1:
+                raise ValueError("a comparator on a column needs 'min_matched', the share of scored expected ids "
+                                 "that must match, above 0 and at most 1")
+        elif self.min_matched is not None:
+            raise ValueError("'min_matched' applies only to a comparator on a column")
+        return self
+
+
 class Evaluation(BaseModel):
     model_config = {'extra': 'forbid'}
-    mode: Literal['exact', 'diagnostic']
+    # Optional since ADR 0023: derived from the block the test has, and checked against it if given.
+    mode: Optional[Literal['exact', 'diagnostic']] = None
     numeric_tolerance: float = 0.0
     accepted_outcomes: Optional[List[AcceptedOutcome]] = None
+    compare: Optional[Dict[str, Comparator]] = None
 
     @field_validator('numeric_tolerance')
     def finite_non_negative(cls, v):
@@ -395,7 +470,7 @@ class ProtocolTest(BaseModel):
     description: str
     inputs: Dict[str, Any]
     expected_outputs: Optional[Dict[str, Any]] = None
-    evaluation: Evaluation
+    evaluation: Evaluation = Field(default_factory=Evaluation)
 
     @field_validator('name')
     def validate_name(cls, v):
@@ -412,23 +487,80 @@ class ProtocolTest(BaseModel):
     @model_validator(mode='after')
     def mode_consistency(self):
         _check_file_refs(self.inputs, "inputs", expected=False)
+        # ADR 0023: the mode is the block the test has. Where it is given, it must agree.
+        has_top, has_outcomes = self.expected_outputs is not None, self.evaluation.accepted_outcomes is not None
+        if has_top and has_outcomes:
+            raise ValueError("a test has top-level 'expected_outputs' (an exact test) or "
+                             "'evaluation.accepted_outcomes' (a diagnostic test), not both")
+        if not has_top and not has_outcomes:
+            raise ValueError("a test needs top-level 'expected_outputs' (an exact test) or "
+                             "'evaluation.accepted_outcomes' (a diagnostic test)")
+        derived = 'exact' if has_top else 'diagnostic'
+        if self.evaluation.mode is not None and self.evaluation.mode != derived:
+            block = "top-level 'expected_outputs'" if has_top else "'evaluation.accepted_outcomes'"
+            raise ValueError(f"'mode: {self.evaluation.mode}' disagrees with the test, which has {block}; "
+                             f"since ADR 0023 the mode may be left out")
+        self.evaluation.mode = derived
         if self.evaluation.mode == 'exact':
             if not self.expected_outputs:
                 raise ValueError("mode 'exact' requires a non-empty 'expected_outputs'; a test that checks nothing is invalid")
-            if self.evaluation.accepted_outcomes:
-                raise ValueError("mode 'exact' does not use 'accepted_outcomes'")
             _check_no_reserved(self.expected_outputs, "expected_outputs")
             _check_file_refs(self.expected_outputs, "expected_outputs", expected=True)
             _check_supported_values(self.expected_outputs, "expected_outputs", section=True)
         else:
-            if self.expected_outputs is not None:
-                raise ValueError("mode 'diagnostic' puts expectations under each accepted outcome, not at the top level")
             if not self.evaluation.accepted_outcomes:
                 raise ValueError("mode 'diagnostic' requires a non-empty 'accepted_outcomes'")
             labels = [o.label for o in self.evaluation.accepted_outcomes]
             if len(set(labels)) != len(labels):
                 raise ValueError("accepted outcome labels must be unique")
+        self._check_compare()
         return self
+
+    def _check_compare(self):
+        """Each comparator names a key some expectation of this test holds, fits that value, and
+        carries a known-wrong result of the same form. Files and headers are the validator's."""
+        for key, comp in (self.evaluation.compare or {}).items():
+            where = f"evaluation.compare.{key}"
+            if key in RESERVED_RESULT_KEYS:
+                raise ValueError(f"{where}: '{key}' is reserved for the executor's report and is not compared")
+            values = [expected[key] for _, expected, _ in self.expectation_sections() if key in expected]
+            if not values:
+                raise ValueError(f"{where}: no expected_outputs of this test holds '{key}', so the comparator "
+                                 "would score nothing")
+            for v in values:
+                if is_file_mapping(v):
+                    if comp.column is None:
+                        raise ValueError(f"{where}: '{key}' is a table; a comparator on a table names the "
+                                         "'column' it scores")
+                elif comp.column is not None:
+                    raise ValueError(f"{where}: '{key}' is not a table, so 'column' does not apply")
+                elif comp.metric in TOLERANCE_METRICS and not _has_number(v):
+                    raise ValueError(f"{where}: {comp.metric} compares numbers, and the expected '{key}' "
+                                     "holds none")
+                elif comp.metric == 'jaccard' and not isinstance(v, list):
+                    raise ValueError(f"{where}: jaccard scores a list, but '{key}' is expected as {value_type(v)}")
+                elif comp.metric == 'jaccard' and not v:
+                    raise ValueError(f"{where}: jaccard is undefined on an empty expected list")
+                elif comp.metric == 'jaccard' and any(isinstance(e, (list, dict)) for e in v):
+                    raise ValueError(f"{where}: jaccard compares strings, numbers, booleans and nulls; "
+                                     f"'{key}' holds a list or mapping")
+            wrong = comp.known_wrong
+            if comp.column is not None:
+                if not is_file_mapping(wrong):
+                    raise ValueError(f"{where}.known_wrong: for a table, a file {{path: <file in the test directory>}}")
+                try:
+                    ref = FileRef(**wrong)
+                except Exception as exc:
+                    raise ValueError(f"{where}.known_wrong: {_first_error(exc)}")
+                if ref.path is None or not ref.is_table:
+                    raise ValueError(f"{where}.known_wrong: a local CSV file, {{path: <name>.csv}}")
+            else:
+                if is_file_mapping(wrong):
+                    raise ValueError(f"{where}.known_wrong: '{key}' is not a table, so its known-wrong result "
+                                     "is a value, not a file")
+                _check_supported_values(wrong, f"{where}.known_wrong")
+                if comp.metric == 'jaccard' and not isinstance(wrong, list):
+                    raise ValueError(f"{where}.known_wrong: jaccard scores a list")
 
     def outcomes_of_kind(self, kind: str) -> List[AcceptedOutcome]:
         return [o for o in self.evaluation.accepted_outcomes or [] if o.outcome == kind]

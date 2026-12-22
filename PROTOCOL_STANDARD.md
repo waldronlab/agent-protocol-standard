@@ -335,8 +335,7 @@ expected_outputs:                   # what a correct execution produces
     E: 48
   removed_features: [A, B]
   retained_matrix: {path: retained.csv}   # a file, compared as a table
-evaluation:                         # read by the checker only
-  mode: exact                       # exact | diagnostic
+evaluation:                         # optional; read by the checker only
   numeric_tolerance: 1.0e-12        # optional, default 0
 ```
 
@@ -346,8 +345,11 @@ evaluation:                         # read by the checker only
     names where it has them.
 *   `expected_outputs`: (Mapping) Values and files a correct execution produces. Keys are the
     quantities the protocol says to record, each declared in `outputs.yaml`.
-*   `evaluation`: (Mapping) `mode` is required. `numeric_tolerance` is an absolute tolerance applied
-    to every numeric comparison, default `0`.
+*   `evaluation`: (Mapping, optional) `numeric_tolerance` is an absolute tolerance applied to every
+    numeric comparison a comparator does not cover, default `0`. `compare` names a comparator per output key (see
+    [Comparators](#comparators)). `mode` is optional and derived from the test (ADR 0023): a test with
+    top-level `expected_outputs` is `exact`, a test with `accepted_outcomes` is `diagnostic`, and a
+    test has exactly one of the two. Where `mode` is given, it must agree.
 
 A **file** is a mapping with exactly one of two shapes: `{path: <relative path>}`, inside the test
 directory with no `..`, or `{url: <https URL>, sha256: <hex digest>}`. A file is always a direct
@@ -387,8 +389,9 @@ a CSV file. Keys that no test checks may still be declared.
 
 ### Evaluation modes
 
-Every result reports one of two outcome kinds, `completed` or `refused` (ADR 0021). The mode, the
-accepted outcomes and their evidence stay in `test.yaml`, which only the checker reads.
+Every result reports one of two outcome kinds, `completed` or `refused` (ADR 0021). The accepted
+outcomes and their evidence stay in `test.yaml`, which only the checker reads. A test's mode is
+the block it has, so the examples here leave `mode` out.
 
 **`exact`**: the input meets the protocol's conditions. The result must report `completed`, and
 every entry in `expected_outputs` must be present in the result and match. `expected_outputs`
@@ -421,7 +424,6 @@ that uses them.
 
 ```yaml
 evaluation:
-  mode: diagnostic
   accepted_outcomes:
     - label: orientation_corrected
       outcome: completed
@@ -434,6 +436,78 @@ evaluation:
       expected_absent: [removed_features, retained_features, retained_matrix]
       expected_reason: orientation
 ```
+
+### Comparators
+
+The rules above compare a result to one expected output. Where correct executions differ, through
+a random seed, an approximate algorithm or another implementation, a key can instead be scored by
+a comparator, which passes it when the result agrees with the expected output within a bound
+(ADR 0022). Only the checker reads comparators. A test without `compare` is unaffected.
+
+```yaml
+evaluation:
+  compare:
+    cells:                                   # an output key the test expects
+      metric: adjusted_rand_index
+      column: cluster                        # for a table: the one column scored
+      min: 0.962                             # lowest passing value
+      min_matched: 0.9871                    # for a column: share of scored ids that must match
+      scope: implementation                  # seed | implementation
+      basis: "Lowest of 40 runs (four toolkits, seeds 1 to 10), less the spread between toolkits."
+      known_wrong: {path: cells_labels_reassigned.csv}
+    top_features:
+      metric: jaccard
+      min: 0.8
+      scope: seed
+      basis: "Lowest of 20 seeds of the reference implementation."
+      known_wrong: [A, B, X, Y, Z]
+```
+
+| `metric` | Scores | Bound | Value recorded |
+|---|---|---|---|
+| `absolute_tolerance` | a number, list or mapping, or a table column | `tolerance` | largest absolute deviation |
+| `relative_tolerance` | the same | `tolerance` | largest deviation relative to the expected value |
+| `jaccard` | a list | `min` | intersection over union, the lists taken as sets |
+| `spearman` | a table column | `min` | Pearson correlation of ranks, tied values given their mean rank |
+| `adjusted_rand_index` | a table column | `min` | Hubert and Arabie's adjusted Rand index |
+
+A tolerance comparator compares a value as the default rules do, with its own tolerance in place
+of `numeric_tolerance`. A relative deviation from an expected `0` is `0` for a result of `0` and
+infinite otherwise. `jaccard` compares strings, booleans and nulls by value and numbers by exact
+value. The adjusted Rand index compares labels as strings, so a cluster `4` is not `4.0`.
+
+**A comparator on a table** names the one column it scores and joins the result to the expected
+table on the first column, the row identifier. The other columns are not compared, though the
+result's header must still equal the expected one; an expected file keeps the declared header and
+may leave the columns it does not score empty. Row order and row count do not matter. An expected
+id whose value is empty is not scored. A scored id is **matched** when the result has a row for it
+with a value in the column, and **dropped** otherwise, whether the row is missing or the value is
+empty. Result ids that are not expected are ignored. The share matched, `matched / (matched +
+dropped)`, must reach `min_matched`, which stops an executor from passing by leaving out the hard
+cases. The metric is computed over the matched ids. A result id that appears twice, or a non-empty
+value that is not a number in a `spearman` or tolerance column, fails the key.
+
+**Every bound states its basis and scope.** `basis` says how the bound was set, such as from which
+runs, and has no length limit. `scope` is `seed` when the bound covers the reference
+implementation's randomness, and `implementation` when it covers independent implementations.
+A bound may have no width, as `min: 1` where every reference run agreed.
+
+**Every bound must reject something.** `known_wrong` is the nearest wrong result the author can
+construct: a value, or for a table, a CSV file in the test's directory with the expected file's
+header. Like expected outputs, it is never bundled. The validator scores it against each expected
+output of the key and rejects the test if it passes, or if it fails for any reason but the bound:
+a known-wrong table must reach `min_matched` and fall outside the bound. For a valid test it prints
+each known-wrong result's score beside the bound, so the author sees how near the two are. Where
+the expected file is remote, the validator does not download it and says so;
+`check_test_result.py --shape` scores the known-wrong result and refuses to shape the run if it
+passes.
+
+The validator also rejects a comparator whose key no expected output of the test holds, a
+tolerance on an expected value that holds no number, a `column` the header does not have or that
+is the row identifier, an expected column with a repeated
+id, and an expected column on which the metric is undefined: fewer than two scored values for
+`spearman` or `adjusted_rand_index`, all values equal for `spearman`, or one label or a label per
+id for `adjusted_rand_index`. A result on which the metric is undefined fails the key.
 
 ### The result contract
 
@@ -499,7 +573,7 @@ every test ran and passed, 1 when any failed, and 3 when none failed but at leas
 including when nothing was compared; each writes the record. Exit 2 is a contract error, which
 writes no record, so it can be corrected and the run checked. Its comparison rules:
 
-*   Numbers match within `numeric_tolerance`. Strings, booleans and nulls match exactly. Lists match
+*   Numbers match within `numeric_tolerance`, unless a comparator covers the key. Strings, booleans and nulls match exactly. Lists match
     element by element, in order. At the top level of `result.yaml`, a key missing from the result
     fails and a key present only in the result is ignored, so an executor may record more than the
     test asks. A nested mapping must have exactly the expected key set, because its membership is
@@ -544,7 +618,7 @@ executor:
     skill: test-protocol 0.5.0  # name and version, for kind: skill
   prompt: |                     # verbatim text that started the run
     Run the tests for independent-filtering-variance.
-checker: check_test_result.py 0.5.0
+checker: check_test_result.py 0.6.0
 tests:
   - name: variance_rows
     id: test_02                 # the test's directory in the bundle, when there was one
@@ -553,7 +627,23 @@ tests:
     id: test_01
     result: pass
     outcome: orientation_corrected   # diagnostic mode only: the label of the outcome that matched
+  - name: p1_defaults
+    id: test_03
+    result: pass
+    compare:                    # one entry per key scored by a comparator
+      - key: cells
+        metric: adjusted_rand_index
+        scope: implementation
+        column: cluster
+        value: 1.0              # the metric, or for a tolerance the largest deviation
+        matched: 156            # for a column: scored ids matched and dropped
+        dropped: 0
 ```
+
+`compare` is present when a test has comparators and lists, per key scored, the metric's value,
+which is null when it could not be computed. In a diagnostic test each entry also names the
+`outcome` it was scored for: those of the outcome that matched, or of every outcome tried when none
+did.
 
 The executor writes `executor.yaml` at the top of the results directory before invoking the checker,
 containing the `executor` block and the `started` and `finished` timestamps; the checker copies
