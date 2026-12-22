@@ -239,6 +239,17 @@ def test_a_deviation_too_large_for_a_float_fails_rather_than_raises(tmp_path, ac
     failures, score = cmp.score_value(v, float(expected), int(actual) if "e" not in actual else float(actual), "k")
     assert failures and score["value"] == float("inf")
 
+
+@pytest.mark.parametrize("metric", ["absolute_tolerance", "relative_tolerance"])
+@pytest.mark.parametrize("cell", ["NaN", "sNaN", "-sNaN"])
+def test_a_nan_in_a_tolerance_column_fails_rather_than_raises(tmp_path, metric, cell):
+    # Decimal parses sNaN, and comparing it with == raises; a result must not be able to stop the check.
+    c = Comparator(**comp(metric=metric, column="v", min=None, tolerance=0.1, min_matched=1))
+    failures, score = cmp.score_column(c, write(tmp_path / "e.csv", "id,v\na,1\nb,2\n"),
+                                       write(tmp_path / "a.csv", f"id,v\na,{cell}\nb,2\n"), "k")
+    assert score["value"] == float("inf") and "exceeds the tolerance" in failures[0]
+
+
 def test_tolerance_on_values():
     c = Comparator(**comp(metric="relative_tolerance", column=None, min=None, min_matched=None, tolerance=0.1,
                           known_wrong=0))

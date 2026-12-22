@@ -69,7 +69,9 @@ def within(actual: Decimal, expected: Decimal, tol: Decimal, relative: bool = Fa
 def deviation(actual: Decimal, expected: Decimal, relative: bool) -> float:
     """How far actual is from expected: the absolute difference, or that difference relative to
     expected. A relative deviation from an expected 0 is 0 for an actual 0 and infinite otherwise."""
-    if actual.is_nan() or expected.is_nan() or actual.is_infinite() or expected.is_infinite():
+    if actual.is_nan() or expected.is_nan():
+        return math.inf  # before any ==, which raises on a signalling NaN
+    if actual.is_infinite() or expected.is_infinite():
         return 0.0 if actual == expected else math.inf
     diff = abs(Fraction(actual) - Fraction(expected))
     if not relative:
