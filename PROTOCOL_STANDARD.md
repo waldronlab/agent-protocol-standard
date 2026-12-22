@@ -496,9 +496,11 @@ A bound may have no width, as `min: 1` where every reference run agreed.
 construct: a value, or for a table, a CSV file in the test's directory with the expected file's
 header. Like expected outputs, it is never bundled. The validator scores it against each expected
 output of the key and rejects the test if it passes, or if it fails for any reason but the bound:
-a known-wrong table must reach `min_matched` and fall outside the bound. Where the expected file is
-remote, the validator does not download it and says so; `check_test_result.py --shape` scores the
-known-wrong result and refuses to shape the run if it passes.
+a known-wrong table must reach `min_matched` and fall outside the bound. For a valid test it prints
+each known-wrong result's score beside the bound, so the author sees how near the two are. Where
+the expected file is remote, the validator does not download it and says so;
+`check_test_result.py --shape` scores the known-wrong result and refuses to shape the run if it
+passes.
 
 The validator also rejects a comparator whose key no expected output of the test holds, a
 tolerance on an expected value that holds no number, a `column` the header does not have or that

@@ -13,12 +13,12 @@
     the result must match.
   * Every comparator states its bound's `basis` and `scope` (`seed` or
     `implementation`) and names a `known_wrong` result. The validator scores
-    it and rejects the test if it passes; for a remote expected file,
-    `--shape` does.
+    it, rejects the test if it passes and otherwise prints its score beside
+    the bound; for a remote expected file, `--shape` scores it.
   * `run.yaml` lists each comparator's value, scope, and matched and dropped
     counts under `compare` in the test's entry.
   * Existing tests are unchanged.
-  * The `validate-protocol` skill 0.1.2 lists the validator's comparator
+  * The `validate-protocol` skill 0.1.3 lists the validator's comparator
     messages.
 
 * `evaluation.mode` is optional (ADR 0023). A test with top-level

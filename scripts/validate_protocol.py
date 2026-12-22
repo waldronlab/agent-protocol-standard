@@ -132,8 +132,8 @@ def check_test_outputs(test_dir, case, specs):
 def check_comparators(test_dir, case, specs, notes=None):
     """Each comparator against the files it reads (ADR 0022): a column the expected table has, not its
     identifier; an expected column the metric can score; and a known-wrong result that reaches the
-    match share and falls outside the bound. A remote expected file is not read here: --shape scores
-    its known-wrong result, and a note says so."""
+    match share and falls outside the bound, whose score goes into notes for the author. A remote
+    expected file is not read here: --shape scores its known-wrong result, and a note says so."""
     import comparators
     test_dir = Path(test_dir)
     label = f"tests/{test_dir.name}/test.yaml"
@@ -178,12 +178,14 @@ def check_comparators(test_dir, case, specs, notes=None):
                     if problems:
                         errors.append(f"{at}: the expected column '{comp.column}' cannot be scored: {problems[0]}")
                         continue
-                problem = comparators.known_wrong_problem(comp, value, wrong_value, key)
+                problem, score = comparators.score_known_wrong(comp, value, wrong_value, key)
             except (comparators.ContractError, comparators.TableError) as e:
                 errors.append(f"{at}: {e}")
                 continue
             if problem:
                 errors.append(f"{at}: {problem}")
+            elif notes is not None:
+                notes.append(f"{at}: {comparators.known_wrong_note(comp, score)}")
     return errors
 
 

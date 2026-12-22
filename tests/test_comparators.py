@@ -305,7 +305,30 @@ def errors_of(crepo):
 
 
 def test_a_valid_comparator_test_validates(crepo):
-    assert errors_of(crepo) == ([], [])
+    errors, notes = errors_of(crepo)
+    assert errors == []
+    # The author sees how near each known-wrong result is to its bound.
+    where = "tests/clusters/test.yaml: evaluation.compare"
+    assert notes == [
+        f"{where}.cells: known_wrong scores adjusted_rand_index -0.363636364, below the bound 0.5",
+        f"{where}.top_features: known_wrong scores jaccard 0.142857143, below the bound 0.6",
+    ]
+
+
+def test_a_tolerance_known_wrong_note_gives_its_deviation(crepo):
+    edit_test(crepo, lambda d: d["evaluation"]["compare"].update(m={
+        "metric": "absolute_tolerance", "tolerance": 0.5, "scope": "seed", "basis": "Spread of ten seeds.",
+        "known_wrong": 3}))
+    errors, notes = errors_of(crepo)
+    assert errors == []
+    assert any(n.endswith(".m: known_wrong has a largest absolute deviation of 1, above the tolerance 0.5")
+               for n in notes), notes
+
+
+def test_a_rejected_known_wrong_gets_no_note(crepo):
+    write(crepo / "protocols/example-protocol/tests/clusters/cells_wrong.csv", CELLS.replace("x", "q"))
+    errors, notes = errors_of(crepo)
+    assert errors and not any(".cells:" in n for n in notes), notes
 
 
 def test_known_wrong_that_passes_is_rejected(crepo):
@@ -352,6 +375,7 @@ def test_remote_expected_file_is_left_to_shape(crepo):
         cells={"url": "https://example.org/cells.csv", "sha256": "0" * 64}))
     errors, notes = errors_of(crepo)
     assert errors == [] and "scored by check_test_result.py --shape" in notes[0]
+    assert not any(".cells: known_wrong scores" in n for n in notes), notes
 
 
 def test_shape_scores_a_remote_known_wrong(crepo, tmp_path, capsys, monkeypatch):

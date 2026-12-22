@@ -1,7 +1,7 @@
 ---
 name: validate-protocol
 description: Run the standard's validator on a protocol, fix what is mechanically wrong, and state the judgement calls that remain without guessing at them
-version: 0.1.2
+version: 0.1.3
 category: protocols
 author: waldronlab
 tags: [protocol, validation, conformance, frontmatter, history]
@@ -185,7 +185,7 @@ failed are listed by name at the end, without fixes; the user asked about one pr
 4. The validator's final run, verbatim, so the reader can see what is still reported.
 5. A closing line naming this skill and its version:
 
-   > 🛠️ Skill executed: `validate-protocol` v`0.1.2` (`waldronlab/agent-protocol-standard`)
+   > 🛠️ Skill executed: `validate-protocol` v`0.1.3` (`waldronlab/agent-protocol-standard`)
 
 ## Notes
 

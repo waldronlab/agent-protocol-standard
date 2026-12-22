@@ -402,10 +402,11 @@ def score_column(comp, expected_path: Path, actual_path: Path, where: str):
     return failures + _bound_failure(comp, score["value"], where), score
 
 
-def known_wrong_problem(comp, expected, known_wrong, where: str, test_dir: Path = None) -> str:
-    """Why a comparator's known-wrong result does not show that its bound rejects something, or None.
-    It must reach the match share and fall outside the bound (ADR 0022, decision 5). expected and
-    known_wrong are values, or for a table, paths to local files."""
+def score_known_wrong(comp, expected, known_wrong, where: str):
+    """(problem, score) for a comparator's known-wrong result. The problem says why it does not show
+    that the bound rejects something, and is None when it does: it must reach the match share and
+    fall outside the bound (ADR 0022, decision 5). expected and known_wrong are values, or for a
+    table, paths to local files."""
     if comp.column is not None:
         failures, score = score_column(comp, expected, known_wrong, where)
         if score["matched"] + score["dropped"]:
@@ -413,12 +414,27 @@ def known_wrong_problem(comp, expected, known_wrong, where: str, test_dir: Path 
             if share < Fraction(Decimal(repr(comp.min_matched))):
                 return (f"known_wrong fails on the match share ({score['matched']} of "
                         f"{score['matched'] + score['dropped']}), not on {comp.metric}; it must reach "
-                        f"min_matched and fall outside the bound")
+                        f"min_matched and fall outside the bound"), score
     else:
         failures, score = score_value(comp, expected, known_wrong, where)
     if not failures:
         value = "no value" if score["value"] is None else f"{comp.metric} {score['value']:.6g}"
-        return f"known_wrong passes, with {value}; the bound rejects nothing it was tested against"
+        return f"known_wrong passes, with {value}; the bound rejects nothing it was tested against", score
     if score["value"] is None or not _bound_failure(comp, score["value"], where):
-        return f"known_wrong must fail on {comp.metric}, but fails because: {failures[0]}"
-    return None
+        return f"known_wrong must fail on {comp.metric}, but fails because: {failures[0]}", score
+    return None, score
+
+
+def known_wrong_problem(comp, expected, known_wrong, where: str, test_dir: Path = None) -> str:
+    """Why a comparator's known-wrong result does not show that its bound rejects something, or None."""
+    return score_known_wrong(comp, expected, known_wrong, where)[0]
+
+
+def known_wrong_note(comp, score) -> str:
+    """How far a known-wrong result that the bound rejects is from the bound, for the test's author.
+    Nine digits, so a score just outside the bound does not print as equal to it."""
+    if comp.metric in TOLERANCE_METRICS:
+        kind = comp.metric.replace("_tolerance", "")
+        return (f"known_wrong has a largest {kind} deviation of {score['value']:.9g}, "
+                f"above the tolerance {comp.tolerance}")
+    return f"known_wrong scores {comp.metric} {score['value']:.9g}, below the bound {comp.min}"
