@@ -2,6 +2,28 @@ import os
 import re
 import subprocess
 
+import yaml
+
+
+def load_yaml(text: str):
+    """yaml.safe_load, but refusing an integer with too many digits to print (#93). Python converts
+    one written in hex and then raises on str() or repr(), in a failure message or the run record."""
+    data = yaml.safe_load(text)
+    stack, seen = [data], set()
+    while stack:
+        value = stack.pop()
+        if isinstance(value, int):
+            try:
+                str(value)
+            except ValueError:
+                raise ValueError("an integer has too many digits")
+        elif isinstance(value, (dict, list, tuple, set)) and id(value) not in seen:
+            seen.add(id(value))  # an alias can make a container hold itself
+            stack.extend(value)
+            if isinstance(value, dict):
+                stack.extend(value.values())
+    return data
+
 def parse_repository_url(url: str) -> str:
     url = url.strip()
     if not url:

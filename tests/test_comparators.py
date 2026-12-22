@@ -477,3 +477,118 @@ def test_dropping_hard_cells_fails_the_match_share(crepo, tmp_path, capsys):
     rc, entry, out = run_check(crepo, tmp_path, capsys, cells, ["A", "B", "C", "D"])
     assert rc == 1 and "4 of 6 scored ids matched" in out
     assert (entry["compare"][0]["matched"], entry["compare"][0]["dropped"]) == (4, 2)
+
+
+def _set_tolerance_on_m(d, known_wrong, tolerance=1.0e+300):
+    d["evaluation"]["compare"]["m"] = {
+        "metric": "absolute_tolerance", "tolerance": tolerance, "scope": "seed",
+        "basis": "Any.", "known_wrong": known_wrong}
+
+
+@pytest.mark.parametrize("wrong", [float("inf"), float("-inf"), float("nan")])
+def test_a_non_finite_known_wrong_value_is_rejected(crepo, wrong):
+    edit_test(crepo, lambda d: _set_tolerance_on_m(d, wrong))
+    errors, _ = errors_of(crepo)
+    assert any("known_wrong" in e and "not a finite number" in e for e in errors), errors
+
+
+@pytest.mark.parametrize("cell", ["NaN", "inf", "-Infinity"])
+@pytest.mark.parametrize("metric", ["absolute_tolerance", "relative_tolerance"])
+def test_a_non_finite_known_wrong_cell_is_rejected(tmp_path, metric, cell):
+    c = Comparator(**comp(metric=metric, column="v", min=None, tolerance=1.0e+300, min_matched=1))
+    exp = write(tmp_path / "e.csv", "id,v\na,1\nb,2\n")
+    wrong = write(tmp_path / "w.csv", f"id,v\na,{cell}\nb,2\n")
+    assert "not a finite number" in (cmp.known_wrong_problem(c, exp, wrong, "k") or "")
+
+
+def test_a_known_wrong_cell_just_past_the_tolerance_is_accepted(tmp_path):
+    c = Comparator(**comp(metric="absolute_tolerance", column="v", min=None, tolerance=0.1, min_matched=1))
+    exp = write(tmp_path / "e.csv", "id,v\na,0\n")
+    act = write(tmp_path / "w.csv", "id,v\na,0.1000000000000000000001\n")
+    assert cmp.known_wrong_problem(c, exp, act, "k") is None
+
+
+def test_a_known_wrong_integer_just_past_the_tolerance_is_accepted():
+    c = Comparator(**comp(metric="absolute_tolerance", column=None, min=None, tolerance=1.0e+17,
+                          min_matched=None, known_wrong=0))
+    assert cmp.known_wrong_problem(c, 0, 10**17 + 1, "k") is None
+
+
+def test_an_empty_accepted_outcomes_beside_expected_outputs_is_still_accepted():
+    case = ProtocolTest(**exact(evaluation={"mode": "exact", "accepted_outcomes": []}))
+    assert case.evaluation.mode == "exact"
+
+
+def test_shape_leaves_no_remote_expected_table_in_the_results_directory(crepo, tmp_path, capsys, monkeypatch):
+    import hashlib
+    data = CELLS.encode()
+    edit_test(crepo, lambda d: d["expected_outputs"].update(
+        cells={"url": "https://example.org/cells.csv", "sha256": hashlib.sha256(data).hexdigest()}))
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return data
+    monkeypatch.setattr(checker.urllib.request, "urlopen", lambda url: Resp())
+    tests = crepo / "protocols/example-protocol/tests"
+    results = tmp_path / "r"
+    assert checker.main(["--shape", str(tests), str(results)]) == 0
+    held = [p for p in results.rglob("*") if p.is_file() and p.read_bytes() == data]
+    assert held == []
+
+
+HUGE = "0x" + "f" * 4000                      # parses, but has too many digits to print
+HUGE_DECIMAL = "9" * 5000                     # refused by the YAML parser itself
+
+
+@pytest.mark.parametrize("line", [
+    f"m: {HUGE}", f"m: {HUGE_DECIMAL}", f"top_features: [{HUGE}]", f"outcome: {HUGE}",
+])
+def test_an_integer_too_long_to_print_fails_the_result_rather_than_crashing(crepo, tmp_path, capsys, line):
+    tests = crepo / "protocols/example-protocol/tests"
+    results = tmp_path / "results"
+    assert checker.main(["--shape", str(tests), str(results), "--test", "clusters"]) == 0
+    (results / "clusters").mkdir()
+    write(results / "clusters/cells.csv", CELLS)
+    fields = {"outcome": "outcome: completed", "observation": "observation: Done.", "m": "m: 2",
+              "cells": "cells: {path: cells.csv}", "top_features": "top_features: [A, B, C, D]"}
+    fields[line.split(":")[0]] = line
+    write(results / "clusters/result.yaml", "\n".join(fields.values()) + "\n")
+    write_executor(results)
+    assert checker.main([str(tests), str(results), "--test", "clusters"]) == 1
+    entry = yaml.safe_load((results / "run.yaml").read_text())["tests"][0]
+    assert entry["result"] == "fail" and "failed to parse" in entry["failures"][0], entry
+
+
+@pytest.mark.parametrize("number", [HUGE, HUGE_DECIMAL])
+def test_an_integer_too_long_to_print_in_executor_yaml_is_reported(crepo, tmp_path, capsys, number):
+    tests = crepo / "protocols/example-protocol/tests"
+    results = tmp_path / "results"
+    assert checker.main(["--shape", str(tests), str(results), "--test", "clusters"]) == 0
+    write_executor(results, f"tokens: {number}\n")
+    capsys.readouterr()
+    assert checker.main([str(tests), str(results), "--test", "clusters"]) == 2
+    assert "executor.yaml" in capsys.readouterr().err
+    assert not (results / "run.yaml").exists()
+
+
+def test_an_integer_too_long_to_print_in_test_yaml_is_a_validation_error(crepo):
+    path = crepo / "protocols/example-protocol/tests/clusters/test.yaml"
+    path.write_text(path.read_text().replace("seed: 11", f"seed: {HUGE}"))
+    errors, _ = errors_of(crepo)
+    assert any("failed to parse" in e and "too many digits" in e for e in errors), errors
+
+
+def write_executor(results, extra=""):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc)
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    write(results / "executor.yaml",
+          f"started: '{(now - timedelta(minutes=1)).strftime(stamp)}'\nfinished: '{now.strftime(stamp)}'\n"
+          f"executor: {{agent: pytest}}\n{extra}")
+
+
+def test_a_self_referencing_alias_is_still_loaded():
+    from scripts.repo_utils import load_yaml
+    data = load_yaml("a: &x [1, *x]\n")
+    assert data["a"][1] is data["a"]
