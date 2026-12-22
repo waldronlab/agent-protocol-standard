@@ -1,7 +1,7 @@
 ---
 name: test-protocol
 description: Execute a protocol's tests from a bundle that holds only what the executor may see, by default in a fresh executor, then check the results once with the deterministic checker
-version: 0.5.0
+version: 0.5.1
 category: protocols
 author: waldronlab
 tags: [protocol, tests, benchmark, verification, provenance]
@@ -167,8 +167,8 @@ For a run you stopped, add `abandoned: <reason>` at the top level, beside `start
 `finished`.
 
 Do not write `run_record`, `protocol`, `version`, `repository`, `protocol_commit`,
-`uncommitted`, `source_digest`, `results_digest`, `shaped`, `checked`, `checker`, or `tests`;
-the checker owns those. Additional keys, such as token counts or an experimental condition, are
+`uncommitted`, `source_digest`, `results_digest`, `unreadable_results`, `shaped`, `checked`,
+`checker`, or `tests`; the checker owns those. Additional keys, such as token counts or an experimental condition, are
 kept.
 
 ### 5. Check, once
@@ -249,7 +249,7 @@ what you wrote, then the language you used.
    or the test is wrong is found out afterwards.
 6. A closing line naming this skill and its version:
 
-   > 🛠️ Skill executed: `test-protocol` v`0.5.0` (`waldronlab/agent-protocol-standard`)
+   > 🛠️ Skill executed: `test-protocol` v`0.5.1` (`waldronlab/agent-protocol-standard`)
 
 ## Notes
 

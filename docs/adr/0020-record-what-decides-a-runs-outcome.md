@@ -4,6 +4,8 @@
 - **Date:** 2026-11-18
 - **Deciders:** Levi Waldron, Otto Infield-Harm
 
+> **Amended by [ADR-0022](0022-compare-outputs-that-vary-between-correct-runs.md) (2026-12-05).** The run record also keeps each comparator's score. The decisions recorded here otherwise stand.
+
 Amends ADR 0019.
 
 ## Context

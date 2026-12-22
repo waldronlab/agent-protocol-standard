@@ -3,6 +3,8 @@ from typing import List, Optional, Literal, Any, Dict, Iterator, Tuple
 from datetime import date, datetime
 import re
 
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
 ORCID_PATTERN = r"^[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9X]$"
 KEBAB_CASE_PATTERN = r"^[a-z0-9]+(-[a-z0-9]+)*$"
 CITATION_PATTERN = r"^(10\.[0-9]{4,9}/[^\s]+|PMID:[0-9]+)$"
@@ -29,6 +31,9 @@ class Review(BaseModel):
     @field_validator('date', mode='before')
     def validate_date_format(cls, v):
         if isinstance(v, str):
+            # date.fromisoformat alone also accepts 20260115 and 2026-W03-1 on Python 3.11+.
+            if not ISO_DATE.fullmatch(v):
+                raise ValueError("Must be YYYY-MM-DD date")
             try:
                 return date.fromisoformat(v)
             except ValueError as exc:
@@ -78,6 +83,9 @@ class ProtocolFrontmatter(BaseModel):
     @field_validator('date', mode='before')
     def validate_date_format(cls, v):
         if isinstance(v, str):
+            # date.fromisoformat alone also accepts 20260115 and 2026-W03-1 on Python 3.11+.
+            if not ISO_DATE.fullmatch(v):
+                raise ValueError("Must be YYYY-MM-DD date")
             try:
                 return date.fromisoformat(v)
             except ValueError as exc:

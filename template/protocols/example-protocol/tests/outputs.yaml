@@ -4,4 +4,4 @@
 # A table is {file: csv, header: ...}, where header is a fixed list of column names, {input: <key>}
 # for the header of that input table, or withheld when the protocol prescribes the columns.
 n_retained: number
-retained: {file: csv, header: {input: data}}
+retained: {file: csv, header: {input: counts}}

@@ -4,6 +4,8 @@
 - **Date:** 2026-09-11
 - **Deciders:** Levi Waldron (User), AI Agent
 
+> **Amended by [ADR-0015](0015-migrate-validator-to-python.md) (2026-09-13).** The R scripts named below (`validate-protocol.R`, `generate-protocols-yaml.R`) were replaced by `scripts/validate_protocol.py` and `scripts/generate_protocols_yaml.py`. The decisions recorded here otherwise stand.
+
 ## Context and Problem Statement
 
 Protocols in this repository are executed by AI agents and used by researchers to process scientific

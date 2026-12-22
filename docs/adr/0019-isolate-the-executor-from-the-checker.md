@@ -4,6 +4,8 @@
 - **Date:** 2026-11-02
 - **Deciders:** Levi Waldron, Otto Infield-Harm
 
+> **Amended by [ADR-0020](0020-record-what-decides-a-runs-outcome.md) (2026-11-18) and [ADR-0021](0021-show-every-test-the-same-result-shape.md) (2026-11-23).** The run record also keeps what decides a run's outcome (0020), and every test of a protocol shows the executor the same result shape (0021). The decisions recorded here otherwise stand.
+
 ## Context and Problem Statement
 
 ADR 0016 defined a result contract in which the executor is given the inputs, the result shape

@@ -83,6 +83,17 @@ def test_impossible_frontmatter_date_rejected():
         ProtocolFrontmatter(**d)
 
 
+@pytest.mark.parametrize("value", ["20260115", "2026-W03-1"])
+def test_other_iso_date_forms_rejected(value):
+    # date.fromisoformat accepts these on Python 3.11+; the standard requires YYYY-MM-DD.
+    d = valid_dict()
+    d["date"] = value
+    with pytest.raises(ValidationError, match="YYYY-MM-DD"):
+        ProtocolFrontmatter(**d)
+    with pytest.raises(ValidationError, match="YYYY-MM-DD"):
+        Review(name="Jane Doe", date=value, protocol_version="1.0.0", status="approved")
+
+
 def test_impossible_review_date_rejected():
     with pytest.raises(ValidationError):
         Review(

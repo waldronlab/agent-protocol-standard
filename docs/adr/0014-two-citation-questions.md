@@ -12,7 +12,7 @@
 ADR 0009 named the citation fields `method_citation` and `protocol_citation` and required the first on
 every atomic protocol. The distinction proved hard to explain. `PROTOCOL_STANDARD.md` needed a
 counterfactual to express it — *if the protocol's steps were rewritten, would the DOI still be right?* —
-and `AUTHORING.md` spent twenty lines on it. A rule a contributor cannot apply is a rule that gets
+and `AUTHORING.md` (in waldronlab/agent-protocols) spent twenty lines on it. A rule a contributor cannot apply is a rule that gets
 applied wrongly.
 
 **The required field is not always answerable.** The six HUMAnN 4 protocols carry a `method_citation`

@@ -82,6 +82,18 @@ def _csv_header(path):
         return next(csv.reader(f), [])
 
 
+def _ragged_row(path):
+    """The first row of a CSV file whose width differs from the header's, as (row number, width,
+    header width), or None. The checker refuses such an expected table only at check time."""
+    with open(path, newline='', encoding='utf-8') as f:
+        rows = csv.reader(f, strict=True)
+        width = len(next(rows, []))
+        for i, r in enumerate(rows, start=1):
+            if len(r) != width:
+                return i, len(r), width
+    return None
+
+
 def check_test_outputs(test_dir, case, specs):
     """A loaded test against the output schema: declared keys and types, and each expected table's
     header against its rule. Only local files are read; remote ones are verified by the checker."""
@@ -96,6 +108,11 @@ def check_test_outputs(test_dir, case, specs):
             if not isinstance(spec, TableSpec) or spec.header == 'withheld' or FileRef(**v).path is None:
                 continue
             try:
+                ragged = _ragged_row(test_dir / v['path'])
+                if ragged:
+                    errors.append(f"{label}: {where} '{k}': row {ragged[0]} has {ragged[1]} cells but the header "
+                                  f"has {ragged[2]}")
+                    continue
                 header = _csv_header(test_dir / v['path'])
                 if spec.header_input() is None:
                     rule, want = "tests/outputs.yaml", spec.header
@@ -117,8 +134,12 @@ def validate_tests_dir(protocol_dir):
     tests_dir = Path(protocol_dir) / "tests"
     if not tests_dir.exists():
         return 0, []
-    if not tests_dir.is_dir():
+    if tests_dir.is_symlink() or not tests_dir.is_dir():
         return 0, ["'tests' exists but is not a directory"]
+    # The checker refuses symlinks here, since the source digest would not cover what they point to.
+    links = [p for p in sorted(tests_dir.rglob("*")) if p.is_symlink()]
+    if links:
+        return 0, [f"tests/{p.relative_to(tests_dir)} is a symlink; tests/ may not contain symlinks" for p in links]
     errors = []
     count = 0
     loaded = []
