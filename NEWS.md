@@ -21,6 +21,20 @@
   * The `validate-protocol` skill 0.1.3 lists the validator's comparator
     messages.
 
+* Comparator gaps found in the review of #88 (#93):
+
+  * A tolerance's `known_wrong` must hold finite numbers. NaN or infinity fail
+    at any tolerance, so a bound too wide to reject anything passed.
+  * A known-wrong result just past its tolerance is no longer refused when its
+    recorded float rounds onto the bound.
+  * `--shape` downloads a remote expected table to a temporary directory to
+    score its known-wrong result, so it no longer leaves the table in the
+    results directory before execution.
+  * `mode: exact` with `accepted_outcomes: []` is accepted again.
+  * An integer with too many digits to print in `result.yaml`, `executor.yaml`
+    or `test.yaml` is reported as a parse failure instead of crashing with a
+    `ValueError`.
+
 * `evaluation.mode` is optional (ADR 0023). A test with top-level
   `expected_outputs` is exact, one with `accepted_outcomes` is diagnostic, and
   a given `mode` must agree. `evaluation` may be left out. The standard and the
