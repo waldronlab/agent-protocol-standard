@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from models import ProtocolFrontmatter, check_renamed_fields, SEMVER_PATTERN, ORCID_PATTERN
 from models import ProtocolTest, walk_section_file_refs, FileRef, TableSpec, parse_outputs, check_against_outputs
 import csv
-from repo_utils import detect_repository
+from repo_utils import detect_repository, load_yaml
 
 
 def load_test_case(test_dir):
@@ -22,7 +22,7 @@ def load_test_case(test_dir):
     if not test_yaml.is_file():
         return None, [f"{label}: no test.yaml; every directory under tests/ is a test"]
     try:
-        raw = yaml.safe_load(test_yaml.read_text(encoding='utf-8'))
+        raw = load_yaml(test_yaml.read_text(encoding='utf-8'))
     except Exception as e:
         return None, [f"{label}/test.yaml: failed to parse YAML: {e}"]
     if not isinstance(raw, dict):

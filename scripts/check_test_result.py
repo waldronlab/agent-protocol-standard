@@ -23,6 +23,7 @@ The contract is the "Tests" section of PROTOCOL_STANDARD.md. This script is
 the only thing that decides pass or fail.
 """
 import sys
+import tempfile
 import os
 import hashlib
 import random
@@ -47,7 +48,7 @@ import comparators  # noqa: E402
 from comparators import (  # noqa: E402
     ContractError, read_csv, compare_table, compare_values,
 )
-from repo_utils import parse_repository_url  # noqa: E402
+from repo_utils import load_yaml, parse_repository_url  # noqa: E402
 
 CHECKER_NAME = "check_test_result.py"
 CHECKER_VERSION = "0.6.0"
@@ -529,7 +530,7 @@ def check_one(case: ProtocolTest, test_dir: Path, result_dir: Path, results_dir:
         entry["failures"] = [f"{result_dir / RESULT_FILE} does not exist"]
         return entry
     try:
-        result = yaml.safe_load(result_yaml.read_text(encoding="utf-8"))
+        result = load_yaml(result_yaml.read_text(encoding="utf-8"))
     except Exception as e:
         entry["result"] = "fail"
         entry["failures"] = [f"result.yaml failed to parse: {e}"]
@@ -615,7 +616,10 @@ def load_executor(results_dir: Path) -> dict:
     path = results_dir / EXECUTOR_FILE
     if not path.is_file():
         raise ContractError(f"{path} is missing; the executor writes it before invoking the checker")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    try:
+        data = load_yaml(path.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise ContractError(f"{path} failed to parse: {e}")
     if not isinstance(data, dict):
         raise ContractError(f"{path} is not a mapping")
     for k in RESERVED_RUN_RECORD_KEYS:
@@ -689,28 +693,36 @@ def check_remote_known_wrong(cases: list, results_dir: Path):
     """Score each comparator's known-wrong result against a remote expected file, which the validator
     does not download. Raises ContractError if one does not show that its bound rejects something."""
     problems = []
-    for test_dir, case in cases:
-        for key, comp in (case.evaluation.compare or {}).items():
-            if comp.column is None:
-                continue
-            for section, expected, _ in case.expectation_sections():
-                ref = FileRef(**expected[key]) if key in expected else None
-                if ref is None or ref.path is not None:
+    # A temporary download, shared so each table is fetched once: without a bundle the executor
+    # writes in results_dir, so the expected table must not be left there before execution.
+    with tempfile.TemporaryDirectory() as tmp:
+        for test_dir, case in cases:
+            for key, comp in (case.evaluation.compare or {}).items():
+                if comp.column is None:
                     continue
-                where = f"tests/{test_dir.name}/test.yaml: evaluation.compare.{key}"
-                expected_path = resolve_expected_file(test_dir, results_dir, ref)
-                try:
-                    header, rows = read_csv(expected_path)
-                except comparators.TableError as e:
-                    problems.append(f"{where}: the expected table is malformed: {e}")
-                    continue
-                found = comparators.problems_with_expected(comp, comparators.expected_column(comp, header, rows, where))
-                problem = (f"the expected column '{comp.column}' cannot be scored: {found[0]}" if found else
-                           comparators.known_wrong_problem(comp, expected_path, test_dir / comp.known_wrong["path"], key))
-                if problem:
-                    problems.append(f"{where}" + (f" ({section})" if section != "expected_outputs" else "") + f": {problem}")
+                for section, expected, _ in case.expectation_sections():
+                    ref = FileRef(**expected[key]) if key in expected else None
+                    if ref is None or ref.path is not None:
+                        continue
+                    where = f"tests/{test_dir.name}/test.yaml: evaluation.compare.{key}"
+                    problem = remote_known_wrong_problem(comp, test_dir, resolve_expected_file(test_dir, Path(tmp), ref),
+                                                         key, where)
+                    if problem:
+                        problems.append(f"{where}" + (f" ({section})" if section != "expected_outputs" else "") + f": {problem}")
     if problems:
         raise ContractError("tests do not conform to the schema:\n  " + "\n  ".join(problems))
+
+
+def remote_known_wrong_problem(comp, test_dir: Path, expected_path: Path, key: str, where: str) -> str:
+    """Why a known-wrong result does not show that its bound rejects something on this table, or None."""
+    try:
+        header, rows = read_csv(expected_path)
+    except comparators.TableError as e:
+        return f"the expected table is malformed: {e}"
+    found = comparators.problems_with_expected(comp, comparators.expected_column(comp, header, rows, where))
+    if found:
+        return f"the expected column '{comp.column}' cannot be scored: {found[0]}"
+    return comparators.known_wrong_problem(comp, expected_path, test_dir / comp.known_wrong["path"], key)
 
 
 def cmd_shape(tests_dir: Path, results_dir: Path, only: str = None, bundle_dir: Path = None) -> int:
@@ -727,8 +739,7 @@ def cmd_shape(tests_dir: Path, results_dir: Path, only: str = None, bundle_dir: 
         test_ids = assign_test_ids(cases)
     snapshot = source_snapshot(protocol_dir)   # refuses a symlink in tests/ before anything is created
     check_dirs_for_shape(protocol_dir, results_dir, bundle_dir)
-    # After the results directory exists, since remote files are cached there. A refusal leaves only
-    # that cache, as a remote input that fails to download does.
+    # After the results directory exists, so that a refusal here leaves what any other late refusal does.
     check_remote_known_wrong(cases, results_dir)
     snapshot["protocol"] = fm.get("name")
     snapshot["taken"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

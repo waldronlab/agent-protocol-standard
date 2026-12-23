@@ -488,7 +488,10 @@ class ProtocolTest(BaseModel):
     def mode_consistency(self):
         _check_file_refs(self.inputs, "inputs", expected=False)
         # ADR 0023: the mode is the block the test has. Where it is given, it must agree.
-        has_top, has_outcomes = self.expected_outputs is not None, self.evaluation.accepted_outcomes is not None
+        has_top = self.expected_outputs is not None
+        outcomes = self.evaluation.accepted_outcomes
+        # An empty list beside expected_outputs names no outcome, so it does not make the test diagnostic.
+        has_outcomes = outcomes is not None and (bool(outcomes) or not has_top)
         if has_top and has_outcomes:
             raise ValueError("a test has top-level 'expected_outputs' (an exact test) or "
                              "'evaluation.accepted_outcomes' (a diagnostic test), not both")

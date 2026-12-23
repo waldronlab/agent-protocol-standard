@@ -105,9 +105,12 @@ def _type_name(v) -> str:
         type(v), type(v).__name__)
 
 
-def compare_values(expected, actual, tol, where: str, file_cmp=None, relative: bool = False, devs: list = None):
+def compare_values(expected, actual, tol, where: str, file_cmp=None, relative: bool = False, devs: list = None,
+                   facts: set = None):
     """Failures of actual against expected under the default rules; empty means match. Numbers match
-    within tol, absolute or relative; every numeric deviation is appended to devs when given. A file
+    within tol, absolute or relative; every numeric deviation is appended to devs when given.
+    facts, when given, gains "non_finite" when either side of a compared number is NaN or infinite, and
+    "over" for one outside tol. A file
     slot is compared by file_cmp(expected, actual, where)."""
     if _is_file_mapping(expected):
         if file_cmp is None:
@@ -125,7 +128,7 @@ def compare_values(expected, actual, tol, where: str, file_cmp=None, relative: b
             failures.append(f"{where}: unexpected keys {extra}")
         for k in expected:
             if k in actual:
-                failures += compare_values(expected[k], actual[k], tol, f"{where}.{k}", file_cmp, relative, devs)
+                failures += compare_values(expected[k], actual[k], tol, f"{where}.{k}", file_cmp, relative, devs, facts)
         return failures
     if isinstance(expected, list):
         if not isinstance(actual, list):
@@ -134,7 +137,7 @@ def compare_values(expected, actual, tol, where: str, file_cmp=None, relative: b
             return [f"{where}: {len(actual)} elements, expected {len(expected)}: {actual!r} vs {expected!r}"]
         failures = []
         for i, (e, a) in enumerate(zip(expected, actual)):
-            failures += compare_values(e, a, tol, f"{where}[{i}]", file_cmp, relative, devs)
+            failures += compare_values(e, a, tol, f"{where}[{i}]", file_cmp, relative, devs, facts)
         return failures
     if isinstance(expected, bool) or expected is None or isinstance(expected, str):
         if type(actual) is not type(expected) or actual != expected:
@@ -148,7 +151,11 @@ def compare_values(expected, actual, tol, where: str, file_cmp=None, relative: b
         a, e, t = Decimal(repr(actual)), Decimal(repr(expected)), Decimal(repr(tol))
         if devs is not None:
             devs.append(deviation(a, e, relative))
+        if facts is not None and not (a.is_finite() and e.is_finite()):
+            facts.add("non_finite")
         if not within(a, e, t, relative):
+            if facts is not None:
+                facts.add("over")
             kind = "relative " if relative else ""
             return [f"{where}: {actual!r}, expected {expected!r} within {kind}{tol}"]
         return []
@@ -283,8 +290,8 @@ def _bound_failure(comp, value, where):
     return []
 
 
-def score_value(comp, expected, actual, where: str):
-    """(failures, score) for a comparator on a value that is not a file."""
+def score_value(comp, expected, actual, where: str, facts: set = None):
+    """(failures, score) for a comparator on a value that is not a file. facts is as in compare_values."""
     score = {"key": where, "metric": comp.metric, "scope": comp.scope, "value": None}
     if comp.metric == "jaccard":
         if not isinstance(actual, list):
@@ -296,7 +303,7 @@ def score_value(comp, expected, actual, where: str):
         return _bound_failure(comp, score["value"], where), score
     devs = []
     failures = compare_values(expected, actual, comp.tolerance, where,
-                              relative=comp.metric == "relative_tolerance", devs=devs)
+                              relative=comp.metric == "relative_tolerance", devs=devs, facts=facts)
     if devs:
         score["value"] = max(devs)
     return failures, score
@@ -341,11 +348,11 @@ def problems_with_expected(comp, values: dict) -> list:
     return []
 
 
-def score_column(comp, expected_path: Path, actual_path: Path, where: str):
+def score_column(comp, expected_path: Path, actual_path: Path, where: str, facts: set = None):
     """(failures, score) for a comparator on one column of a table. Rows are joined on the first
     column. Expected ids with an empty value are not scored. A scored id is matched when the result
     has a row for it with a value in the column, and dropped otherwise; result ids that are not
-    expected are ignored. The share matched must reach min_matched."""
+    expected are ignored. The share matched must reach min_matched. facts is as in compare_values."""
     try:
         exp_header, exp_rows = read_csv(expected_path)
     except TableError as e:
@@ -396,8 +403,12 @@ def score_column(comp, expected_path: Path, actual_path: Path, where: str):
         relative = comp.metric == "relative_tolerance"
         score["value"] = max(deviation(a, e, relative) for e, a in numbers)
         tol = Decimal(repr(comp.tolerance))
+        if facts is not None and not all(a.is_finite() for _, a in numbers):
+            facts.add("non_finite")
         if all(within(a, e, tol, relative) for e, a in numbers):
             return failures, score
+        if facts is not None:
+            facts.add("over")
         kind = comp.metric.replace("_tolerance", "")
         return failures + [f"{where}: largest {kind} deviation {score['value']:.6g} exceeds the tolerance "
                            f"{comp.tolerance}"], score
@@ -407,10 +418,12 @@ def score_column(comp, expected_path: Path, actual_path: Path, where: str):
 def score_known_wrong(comp, expected, known_wrong, where: str):
     """(problem, score) for a comparator's known-wrong result. The problem says why it does not show
     that the bound rejects something, and is None when it does: it must reach the match share and
-    fall outside the bound (ADR 0022, decision 5). expected and known_wrong are values, or for a
+    fall outside the bound (ADR 0022, decision 5), and a tolerance's scored numbers must be finite,
+    since NaN and infinity fail at every tolerance. expected and known_wrong are values, or for a
     table, paths to local files."""
+    facts = set()
     if comp.column is not None:
-        failures, score = score_column(comp, expected, known_wrong, where)
+        failures, score = score_column(comp, expected, known_wrong, where, facts)
         if score["matched"] + score["dropped"]:
             share = Fraction(score["matched"], score["matched"] + score["dropped"])
             if share < Fraction(Decimal(repr(comp.min_matched))):
@@ -418,11 +431,14 @@ def score_known_wrong(comp, expected, known_wrong, where: str):
                         f"{score['matched'] + score['dropped']}), not on {comp.metric}; it must reach "
                         f"min_matched and fall outside the bound"), score
     else:
-        failures, score = score_value(comp, expected, known_wrong, where)
+        failures, score = score_value(comp, expected, known_wrong, where, facts)
+    if "non_finite" in facts:
+        return ("known_wrong, or the expected value it is scored against, is not a finite number; it fails at any "
+                "tolerance, so it does not show that this one rejects something"), score
     if not failures:
         value = "no value" if score["value"] is None else f"{comp.metric} {score['value']:.6g}"
         return f"known_wrong passes, with {value}; the bound rejects nothing it was tested against", score
-    if score["value"] is None or not _bound_failure(comp, score["value"], where):
+    if score["value"] is None or not ("over" in facts or _bound_failure(comp, score["value"], where)):
         return f"known_wrong must fail on {comp.metric}, but fails because: {failures[0]}", score
     return None, score
 
