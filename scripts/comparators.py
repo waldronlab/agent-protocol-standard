@@ -109,7 +109,7 @@ def compare_values(expected, actual, tol, where: str, file_cmp=None, relative: b
                    facts: set = None):
     """Failures of actual against expected under the default rules; empty means match. Numbers match
     within tol, absolute or relative; every numeric deviation is appended to devs when given.
-    facts, when given, gains "non_finite" for a compared number of actual that is NaN or infinite, and
+    facts, when given, gains "non_finite" when either side of a compared number is NaN or infinite, and
     "over" for one outside tol. A file
     slot is compared by file_cmp(expected, actual, where)."""
     if _is_file_mapping(expected):
@@ -151,7 +151,7 @@ def compare_values(expected, actual, tol, where: str, file_cmp=None, relative: b
         a, e, t = Decimal(repr(actual)), Decimal(repr(expected)), Decimal(repr(tol))
         if devs is not None:
             devs.append(deviation(a, e, relative))
-        if facts is not None and not a.is_finite():
+        if facts is not None and not (a.is_finite() and e.is_finite()):
             facts.add("non_finite")
         if not within(a, e, t, relative):
             if facts is not None:
@@ -433,8 +433,8 @@ def score_known_wrong(comp, expected, known_wrong, where: str):
     else:
         failures, score = score_value(comp, expected, known_wrong, where, facts)
     if "non_finite" in facts:
-        return ("known_wrong holds a scored value that is not a finite number; it fails at any tolerance, "
-                "so it does not show that this one rejects something"), score
+        return ("known_wrong, or the expected value it is scored against, is not a finite number; it fails at any "
+                "tolerance, so it does not show that this one rejects something"), score
     if not failures:
         value = "no value" if score["value"] is None else f"{comp.metric} {score['value']:.6g}"
         return f"known_wrong passes, with {value}; the bound rejects nothing it was tested against", score

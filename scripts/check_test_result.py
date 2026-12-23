@@ -693,22 +693,22 @@ def check_remote_known_wrong(cases: list, results_dir: Path):
     """Score each comparator's known-wrong result against a remote expected file, which the validator
     does not download. Raises ContractError if one does not show that its bound rejects something."""
     problems = []
-    for test_dir, case in cases:
-        for key, comp in (case.evaluation.compare or {}).items():
-            if comp.column is None:
-                continue
-            for section, expected, _ in case.expectation_sections():
-                ref = FileRef(**expected[key]) if key in expected else None
-                if ref is None or ref.path is not None:
+    # A temporary download, shared so each table is fetched once: without a bundle the executor
+    # writes in results_dir, so the expected table must not be left there before execution.
+    with tempfile.TemporaryDirectory() as tmp:
+        for test_dir, case in cases:
+            for key, comp in (case.evaluation.compare or {}).items():
+                if comp.column is None:
                     continue
-                where = f"tests/{test_dir.name}/test.yaml: evaluation.compare.{key}"
-                # A temporary download: without a bundle the executor writes in results_dir, so the
-                # expected table must not be left there before execution.
-                with tempfile.TemporaryDirectory() as tmp:
+                for section, expected, _ in case.expectation_sections():
+                    ref = FileRef(**expected[key]) if key in expected else None
+                    if ref is None or ref.path is not None:
+                        continue
+                    where = f"tests/{test_dir.name}/test.yaml: evaluation.compare.{key}"
                     problem = remote_known_wrong_problem(comp, test_dir, resolve_expected_file(test_dir, Path(tmp), ref),
                                                          key, where)
-                if problem:
-                    problems.append(f"{where}" + (f" ({section})" if section != "expected_outputs" else "") + f": {problem}")
+                    if problem:
+                        problems.append(f"{where}" + (f" ({section})" if section != "expected_outputs" else "") + f": {problem}")
     if problems:
         raise ContractError("tests do not conform to the schema:\n  " + "\n  ".join(problems))
 

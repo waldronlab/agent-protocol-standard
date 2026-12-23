@@ -592,3 +592,28 @@ def test_a_self_referencing_alias_is_still_loaded():
     from scripts.repo_utils import load_yaml
     data = load_yaml("a: &x [1, *x]\n")
     assert data["a"][1] is data["a"]
+
+
+@pytest.mark.parametrize("expected", [float("inf"), float("-inf"), float("nan")])
+def test_a_known_wrong_against_a_non_finite_expected_value_is_rejected(expected):
+    c = Comparator(**comp(metric="absolute_tolerance", column=None, min=None, tolerance=0.1,
+                          min_matched=None, known_wrong=0))
+    assert "not a finite number" in (cmp.known_wrong_problem(c, expected, 5, "k") or "")
+
+
+def test_a_remote_expected_table_used_twice_is_downloaded_once(crepo, tmp_path, monkeypatch):
+    import hashlib
+    data = CELLS.encode()
+    edit_test(crepo, lambda d: d["expected_outputs"].update(
+        cells={"url": "https://example.org/cells.csv", "sha256": hashlib.sha256(data).hexdigest()}))
+    downloads = []
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return data
+    monkeypatch.setattr(checker.urllib.request, "urlopen", lambda url: downloads.append(url) or Resp())
+    test_dir = crepo / "protocols/example-protocol/tests/clusters"
+    case = ProtocolTest(**yaml.safe_load((test_dir / "test.yaml").read_text()))
+    checker.check_remote_known_wrong([(test_dir, case), (test_dir, case)], tmp_path / "r")
+    assert len(downloads) == 1
