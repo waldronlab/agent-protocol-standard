@@ -1,7 +1,7 @@
 ---
 name: protocol-runner
 description: Use before performing any scientific data analysis whose method may need citing (for example filtering, normalising, diversity, similarity, clustering, enrichment or meta-analysis, especially for a paper or Methods section), even when the user does not mention protocols. Checks the federated protocol registry for a citable, versioned protocol for the task, and if one matches, executes it with Level 1 and Level 2 citations.
-version: 2.2.0
+version: 2.2.1
 category: protocols
 author: waldronlab
 tags: [workflow, protocol, pipeline, method_origin_citation, provenance]
@@ -9,7 +9,7 @@ tags: [workflow, protocol, pipeline, method_origin_citation, provenance]
 
 # protocol-runner
 
-**Skill version: 2.2.0.** Keep this line equal to `version` in the frontmatter. It is repeated here because some agent software strips the frontmatter when it loads a skill, and the Skill Execution Record below must name the version.
+**Skill version: 2.2.1.** Keep this line equal to `version` in the frontmatter. It is repeated here because some agent software strips the frontmatter when it loads a skill, and the Skill Execution Record below must name the version.
 
 Finds and executes citable, versioned analysis protocols from federated repositories, ensuring reproducible agent behavior and correct attribution of methods and underlying literature.
 
@@ -29,7 +29,7 @@ Finds and executes citable, versioned analysis protocols from federated reposito
 ### 1. Discover Available Protocols
 
 1. Read `registry.yaml` from the `waldronlab/agent-protocol-standard` repository (or whatever repository the user specified, defaulting to `https://raw.githubusercontent.com/waldronlab/agent-protocol-standard/main/registry.yaml`).
-2. For each registered entry in that file, fetch its `PROTOCOLS.yaml` index using its `index_url`. Each protocol entry carries the fields this skill relies on: `name`, `description`, `version`, `date`, `status`, `type` (`atomic` | `composite`), `method_origin_citation`, `protocol_citation`, `artifact_doi`, `collection_doi`, `license`, `protocol_url`, `upstream_repositories`, `database_urls`, `protocols_used`.
+2. For each registered entry in that file, fetch its `PROTOCOLS.yaml` index using its `index_url`. Each protocol entry carries the fields this skill relies on: `name`, `description`, `version`, `authors`, `date`, `status`, `type` (`atomic` | `composite`), `method_origin_citation`, `protocol_citation`, `artifact_doi`, `collection_doi`, `license`, `category`, `tags`, `protocol_url`, `upstream_repositories`, `database_urls`, `protocols_used`.
 3. Merge all protocol entries from all fetched indices into a single available protocol list. **Carry the parent metadata onto each entry as you merge it**: `trust_tier` comes from the repository's entry in `registry.yaml`, and the repository name from the index's top-level `repository` field. Neither is a property of an individual protocol, and without them the ranking and display below have nothing to work with.
 4. **If the registry or an index cannot be fetched** — no network, a blocked host, a malformed file — and the user did not ask for a protocol by name, say which fetch failed, then carry out the request without a protocol, under the rules of step 2.4. This skill now loads for ordinary analysis requests, and an unreachable registry must not stop the user's analysis. If the user did name a protocol, report the failure and stop.
 

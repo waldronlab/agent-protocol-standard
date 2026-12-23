@@ -2,6 +2,11 @@
 
 ## SIGNIFICANT USER-VISIBLE CHANGES
 
+* `protocol-runner` 2.2.1: the list of index fields it relies on now includes
+  `authors`, `category` and `tags`, which its later steps already used. The test
+  suite fails if that list names a field the standard does not define, omits a
+  required one, or misses one a later step uses (#16).
+
 * Tests can score outputs that vary between correct runs (ADR 0022, #78,
   #86). `check_test_result.py` 0.6.0:
 

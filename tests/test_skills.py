@@ -2,6 +2,7 @@
 import re
 from pathlib import Path
 
+import pytest
 import yaml
 
 SKILLS = Path(__file__).parent.parent / "skills"
@@ -60,3 +61,75 @@ def test_protocol_runner_level2_heading_is_conditional_everywhere():
     heading = next(i for i, ln in enumerate(lines) if ln.startswith("### Primary Literature"))
     note = lines[heading - 1]
     assert "only when" in note and "method_origin_citation" in note and "Otherwise" in note, note
+
+
+# ---------------------------------------------------------------------------
+# The runner's field list (#16)
+#
+# Step 1.2 lists the index fields the skill relies on. It must name only fields the standard
+# defines, include every required one, and cover every field a later step uses.
+# ---------------------------------------------------------------------------
+
+STANDARD = SKILLS.parent / "PROTOCOL_STANDARD.md"
+ADDED_BY_INDEX = {"protocol_url"}          # generate_protocols_yaml.py adds it; not frontmatter
+PLACEHOLDER_ALIASES = {"author": "authors"}  # "[Author]" in the provenance template
+
+
+def standard_fields(text=None):
+    """(required, optional) frontmatter fields, from the top-level bullets of the standard's schema."""
+    text = text or STANDARD.read_text(encoding="utf-8")
+    schema = text.split("### YAML Frontmatter Schema", 1)[1].split("#### Review Statuses", 1)[0]
+    required, optional = schema.split("**Optional Fields:**", 1)
+    bullet = re.compile(r"^\*\s+`(\w+)`:", re.MULTILINE)
+    return set(bullet.findall(required)), set(bullet.findall(optional))
+
+
+def listed_fields(body):
+    line = next(ln for ln in body.splitlines() if "fields this skill relies on:" in ln)
+    return set(re.findall(r"`(\w+)`", line.split("fields this skill relies on:", 1)[1].replace("`atomic` | `composite`", "")))
+
+
+def used_fields(body, known):
+    """Known fields that the steps after step 1 name, as `field`, `field: value`, `field.key` or a
+    [field] placeholder."""
+    later = body.split("### 2. ", 1)[1]
+    names = re.findall(r"`(\w+)(?:[.:][^`\n]*)?`", later) + re.findall(r"\[(\w+)[^\]\n]*\]", later)
+    names = {PLACEHOLDER_ALIASES.get(n.lower(), n) for n in names}
+    return names & known
+
+
+def field_problems(body, standard_text=None):
+    required, optional = standard_fields(standard_text)
+    known = required | optional | ADDED_BY_INDEX
+    listed = listed_fields(body)
+    return {
+        "not in the standard": listed - known,
+        "required but not listed": required - listed,
+        "used but not listed": used_fields(body, known) - listed,
+    }
+
+
+def test_the_standard_field_parser_agrees_with_the_schema():
+    from scripts.models import ProtocolFrontmatter
+    required, optional = standard_fields()
+    fields = ProtocolFrontmatter.model_fields
+    assert required == {k for k, f in fields.items() if f.is_required()}
+    assert required | optional == set(fields)
+
+
+def test_protocol_runner_field_list_matches_the_standard_and_its_steps():
+    _, body = read_skill("protocol-runner")
+    assert field_problems(body) == {"not in the standard": set(), "required but not listed": set(),
+                                    "used but not listed": set()}
+
+
+@pytest.mark.parametrize("change, kind, field", [
+    (("`license`,", "`license`, `trust_tier`,"), "not in the standard", "trust_tier"),
+    (("`authors`, ", ""), "required but not listed", "authors"),
+    (("`tags`, ", ""), "used but not listed", "tags"),
+])
+def test_the_field_check_catches_each_kind_of_drift(change, kind, field):
+    _, body = read_skill("protocol-runner")
+    line = next(ln for ln in body.splitlines() if "fields this skill relies on:" in ln)
+    assert change[0] in line
+    assert field in field_problems(body.replace(line, line.replace(*change)))[kind]
