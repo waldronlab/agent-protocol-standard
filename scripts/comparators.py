@@ -66,6 +66,15 @@ def within(actual: Decimal, expected: Decimal, tol: Decimal, relative: bool = Fa
     return diff <= Fraction(tol) * (abs(Fraction(expected)) if relative else 1)
 
 
+def tolerance_fact(actual: Decimal, expected: Decimal, relative: bool) -> str:
+    """What a number outside its tolerance says about that tolerance: "over" when a wider one would
+    accept it, "never" when none would, since a side is NaN or infinite, or the tolerance is relative
+    to an expected 0."""
+    if not (actual.is_finite() and expected.is_finite()) or (relative and expected == 0):
+        return "never"
+    return "over"
+
+
 def deviation(actual: Decimal, expected: Decimal, relative: bool) -> float:
     """How far actual is from expected: the absolute difference, or that difference relative to
     expected. A relative deviation from an expected 0 is 0 for an actual 0 and infinite otherwise."""
@@ -109,9 +118,8 @@ def compare_values(expected, actual, tol, where: str, file_cmp=None, relative: b
                    facts: set = None):
     """Failures of actual against expected under the default rules; empty means match. Numbers match
     within tol, absolute or relative; every numeric deviation is appended to devs when given.
-    facts, when given, gains "non_finite" when either side of a compared number is NaN or infinite, and
-    "over" for one outside tol. A file
-    slot is compared by file_cmp(expected, actual, where)."""
+    facts, when given, gains the tolerance_fact of every number outside tol. A file slot is compared by
+    file_cmp(expected, actual, where)."""
     if _is_file_mapping(expected):
         if file_cmp is None:
             return [f"{where}: a file cannot be compared here"]
@@ -151,11 +159,9 @@ def compare_values(expected, actual, tol, where: str, file_cmp=None, relative: b
         a, e, t = Decimal(repr(actual)), Decimal(repr(expected)), Decimal(repr(tol))
         if devs is not None:
             devs.append(deviation(a, e, relative))
-        if facts is not None and not (a.is_finite() and e.is_finite()):
-            facts.add("non_finite")
         if not within(a, e, t, relative):
             if facts is not None:
-                facts.add("over")
+                facts.add(tolerance_fact(a, e, relative))
             kind = "relative " if relative else ""
             return [f"{where}: {actual!r}, expected {expected!r} within {kind}{tol}"]
         return []
@@ -403,12 +409,11 @@ def score_column(comp, expected_path: Path, actual_path: Path, where: str, facts
         relative = comp.metric == "relative_tolerance"
         score["value"] = max(deviation(a, e, relative) for e, a in numbers)
         tol = Decimal(repr(comp.tolerance))
-        if facts is not None and not all(a.is_finite() for _, a in numbers):
-            facts.add("non_finite")
-        if all(within(a, e, tol, relative) for e, a in numbers):
+        outside = [(e, a) for e, a in numbers if not within(a, e, tol, relative)]
+        if not outside:
             return failures, score
         if facts is not None:
-            facts.add("over")
+            facts.update(tolerance_fact(a, e, relative) for e, a in outside)
         kind = comp.metric.replace("_tolerance", "")
         return failures + [f"{where}: largest {kind} deviation {score['value']:.6g} exceeds the tolerance "
                            f"{comp.tolerance}"], score
@@ -418,9 +423,9 @@ def score_column(comp, expected_path: Path, actual_path: Path, where: str, facts
 def score_known_wrong(comp, expected, known_wrong, where: str):
     """(problem, score) for a comparator's known-wrong result. The problem says why it does not show
     that the bound rejects something, and is None when it does: it must reach the match share and
-    fall outside the bound (ADR 0022, decision 5), and a tolerance's scored numbers must be finite,
-    since NaN and infinity fail at every tolerance. expected and known_wrong are values, or for a
-    table, paths to local files."""
+    fall outside the bound (ADR 0022, decision 5), and for a tolerance, at least one number must fail
+    that a wider tolerance would accept. expected and known_wrong are values, or for a table, paths to
+    local files."""
     facts = set()
     if comp.column is not None:
         failures, score = score_column(comp, expected, known_wrong, where, facts)
@@ -432,13 +437,19 @@ def score_known_wrong(comp, expected, known_wrong, where: str):
                         f"min_matched and fall outside the bound"), score
     else:
         failures, score = score_value(comp, expected, known_wrong, where, facts)
-    if "non_finite" in facts:
-        return ("known_wrong, or the expected value it is scored against, is not a finite number; it fails at any "
-                "tolerance, so it does not show that this one rejects something"), score
     if not failures:
         value = "no value" if score["value"] is None else f"{comp.metric} {score['value']:.6g}"
         return f"known_wrong passes, with {value}; the bound rejects nothing it was tested against", score
-    if score["value"] is None or not ("over" in facts or _bound_failure(comp, score["value"], where)):
+    if comp.metric in TOLERANCE_METRICS:
+        # The facts are exact; the recorded deviation is a float, which can round onto the bound.
+        if "never" in facts and "over" not in facts:
+            return ("known_wrong fails only where it or the expected value is not a finite number, or where a "
+                    "relative tolerance is scored against an expected 0; that fails at any tolerance, so it does "
+                    "not show that this one rejects something"), score
+        on_metric = "over" in facts
+    else:
+        on_metric = score["value"] is not None and bool(_bound_failure(comp, score["value"], where))
+    if not on_metric:
         return f"known_wrong must fail on {comp.metric}, but fails because: {failures[0]}", score
     return None, score
 

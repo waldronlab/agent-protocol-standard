@@ -1,4 +1,5 @@
 """Comparators (ADR 0022) and the derived evaluation mode (ADR 0023)."""
+import math
 import shutil
 import subprocess
 from pathlib import Path
@@ -617,3 +618,56 @@ def test_a_remote_expected_table_used_twice_is_downloaded_once(crepo, tmp_path, 
     case = ProtocolTest(**yaml.safe_load((test_dir / "test.yaml").read_text()))
     checker.check_remote_known_wrong([(test_dir, case), (test_dir, case)], tmp_path / "r")
     assert len(downloads) == 1
+
+
+# ---------------------------------------------------------------------------
+# A tolerance's known-wrong result needs a failure that a wider tolerance would accept (#96)
+# ---------------------------------------------------------------------------
+
+def _tolerance(metric, tolerance, column=None):
+    return Comparator(**comp(metric=metric, min=None, tolerance=tolerance, column=column,
+                             min_matched=1.0 if column else None,
+                             known_wrong={"path": "w.csv"} if column else 0))
+
+
+@pytest.mark.parametrize("metric, tolerance, expected, wrong", [
+    ("relative_tolerance", 1.0e+300, {"a": 0, "b": 1}, {"a": 1, "b": 1}),
+    ("relative_tolerance", 1.0e+300, 0, 1),
+    ("relative_tolerance", 1.0e+300, {"a": 0, "b": 1}, {"a": 1, "b": 100}),  # b is within the tolerance
+    ("absolute_tolerance", 0.1, {"a": math.inf, "b": 1}, {"a": 5, "b": 1}),
+    ("absolute_tolerance", 0.1, {"a": 1, "b": 1}, {"a": math.nan, "b": 1}),
+])
+def test_a_known_wrong_that_fails_only_at_every_tolerance_is_rejected(metric, tolerance, expected, wrong):
+    problem = cmp.known_wrong_problem(_tolerance(metric, tolerance), expected, wrong, "k")
+    assert "fails at any tolerance" in (problem or "")
+
+
+@pytest.mark.parametrize("metric, expected, wrong", [
+    ("absolute_tolerance", {"a": math.inf, "b": 1}, {"a": math.inf, "b": 100}),
+    ("absolute_tolerance", {"a": 1, "b": 1}, {"a": math.nan, "b": 100}),
+    ("absolute_tolerance", 0, 1),
+    ("relative_tolerance", {"a": 0, "b": 1}, {"a": 0, "b": 100}),
+    ("relative_tolerance", {"a": 0, "b": 1}, {"a": 1, "b": 100}),
+])
+def test_a_known_wrong_with_one_failure_the_tolerance_decides_is_accepted(metric, expected, wrong):
+    assert cmp.known_wrong_problem(_tolerance(metric, 0.1), expected, wrong, "k") is None
+
+
+def test_a_known_wrong_equal_to_an_infinite_expected_value_passes():
+    c = _tolerance("absolute_tolerance", 0.1)
+    assert "known_wrong passes" in (cmp.known_wrong_problem(c, math.inf, math.inf, "k") or "")
+
+
+@pytest.mark.parametrize("wrong_rows, accepted", [
+    ("a,1\nb,1\n", False),    # only the expected 0 fails
+    ("a,0\nb,100\n", True),
+    ("a,1\nb,100\n", True),
+    ("a,0\nb,inf\n", False),
+    ("a,inf\nb,100\n", True),
+])
+def test_a_known_wrong_column_needs_a_failure_the_tolerance_decides(tmp_path, wrong_rows, accepted):
+    exp, wrong = tmp_path / "e.csv", tmp_path / "w.csv"
+    exp.write_text("id,v\na,0\nb,1\n")
+    wrong.write_text("id,v\n" + wrong_rows)
+    problem = cmp.known_wrong_problem(_tolerance("relative_tolerance", 0.1, "v"), exp, wrong, "k")
+    assert problem is None if accepted else "fails at any tolerance" in (problem or "")
