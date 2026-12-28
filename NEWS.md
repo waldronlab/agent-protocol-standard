@@ -28,8 +28,10 @@
 
 * Comparator gaps found in the review of #88 (#93):
 
-  * A tolerance's `known_wrong` must hold finite numbers. NaN or infinity fail
-    at any tolerance, so a bound too wide to reject anything passed.
+  * A tolerance's `known_wrong` must have at least one failing number that a
+    wider tolerance would accept. NaN, infinity and, for a relative tolerance,
+    an expected 0 fail at any tolerance, so a bound too wide to reject anything
+    passed. Such numbers may still appear beside one that qualifies (#96).
   * A known-wrong result just past its tolerance is no longer refused when its
     recorded float rounds onto the bound.
   * `--shape` downloads a remote expected table to a temporary directory to
