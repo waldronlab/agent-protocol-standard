@@ -506,3 +506,8 @@ def test_a_methods_section_that_says_it_was_not_written_is_missing(tmp_path):
     out.write_text(block(BASIC_L1, "- 10.1000/example")
                    + methods("Not produced. It is written after execution, and no execution occurred."))
     assert cc.main([str(BASIC), str(out)]) == 3
+
+def test_a_review_status_line_does_not_disturb_the_block():
+    l1 = BASIC_L1.replace("Trust tier: 4\n", "Trust tier: 4\nReview status: approved by A. Reviewer (2026-01-02)\n")
+    assert l1 != BASIC_L1
+    assert failed(BASIC, block(l1, "- 10.1000/example"), trust_tier=4) == set()

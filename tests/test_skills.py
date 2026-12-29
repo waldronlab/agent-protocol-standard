@@ -127,9 +127,41 @@ def test_protocol_runner_field_list_matches_the_standard_and_its_steps():
     (("`license`,", "`license`, `trust_tier`,"), "not in the standard", "trust_tier"),
     (("`authors`, ", ""), "required but not listed", "authors"),
     (("`tags`, ", ""), "used but not listed", "tags"),
+    (("`reviews`, ", ""), "used but not listed", "reviews"),
 ])
 def test_the_field_check_catches_each_kind_of_drift(change, kind, field):
     _, body = read_skill("protocol-runner")
     line = next(ln for ln in body.splitlines() if "fields this skill relies on:" in ln)
     assert change[0] in line
     assert field in field_problems(body.replace(line, line.replace(*change)))[kind]
+
+
+# ---------------------------------------------------------------------------
+# Review status (#10)
+# ---------------------------------------------------------------------------
+
+def _step(number):
+    _, body = read_skill("protocol-runner")
+    return re.search(rf"^### {number}\. .*?(?=^### |^## )", body, re.MULTILINE | re.DOTALL).group(0)
+
+
+def test_protocol_runner_shows_review_status_in_listings_and_provenance():
+    listing = next(ln for ln in _step(3).splitlines() if "For each match, provide" in ln)
+    assert "review status" in listing
+    lines = _template_lines()
+    assert any(ln.startswith("Review status:") for ln in lines), lines
+
+
+def test_protocol_runner_warns_on_an_unreviewed_version_and_on_every_adverse_review_status():
+    from typing import get_args
+    from scripts.models import Review
+    warnings = [ln for ln in _step(3).splitlines() if ln.strip().startswith("- *Warning*: review status")]
+    assert any("unreviewed" in ln for ln in warnings), warnings
+    statuses = set(get_args(Review.model_fields["status"].annotation))
+    for status in statuses - {"approved", "verified-with-benchmark"}:
+        assert any(f"`{status}`" in ln for ln in warnings), status
+
+
+def test_protocol_runner_ranks_by_review_status_last():
+    rank = next(ln for ln in _step(2).splitlines() if "rank them by" in ln)
+    assert rank.index("`trust_tier`") < rank.index("`status`") < rank.index("review status")

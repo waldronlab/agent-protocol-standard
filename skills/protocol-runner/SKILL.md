@@ -1,7 +1,7 @@
 ---
 name: protocol-runner
 description: Use before performing any scientific data analysis whose method may need citing (for example filtering, normalising, diversity, similarity, clustering, enrichment or meta-analysis, especially for a paper or Methods section), even when the user does not mention protocols. Checks the federated protocol registry for a citable, versioned protocol for the task, and if one matches, executes it with Level 1 and Level 2 citations.
-version: 2.2.1
+version: 2.3.0
 category: protocols
 author: waldronlab
 tags: [workflow, protocol, pipeline, method_origin_citation, provenance]
@@ -9,7 +9,7 @@ tags: [workflow, protocol, pipeline, method_origin_citation, provenance]
 
 # protocol-runner
 
-**Skill version: 2.2.1.** Keep this line equal to `version` in the frontmatter. It is repeated here because some agent software strips the frontmatter when it loads a skill, and the Skill Execution Record below must name the version.
+**Skill version: 2.3.0.** Keep this line equal to `version` in the frontmatter. It is repeated here because some agent software strips the frontmatter when it loads a skill, and the Skill Execution Record below must name the version.
 
 Finds and executes citable, versioned analysis protocols from federated repositories, ensuring reproducible agent behavior and correct attribution of methods and underlying literature.
 
@@ -29,15 +29,19 @@ Finds and executes citable, versioned analysis protocols from federated reposito
 ### 1. Discover Available Protocols
 
 1. Read `registry.yaml` from the `waldronlab/agent-protocol-standard` repository (or whatever repository the user specified, defaulting to `https://raw.githubusercontent.com/waldronlab/agent-protocol-standard/main/registry.yaml`).
-2. For each registered entry in that file, fetch its `PROTOCOLS.yaml` index using its `index_url`. Each protocol entry carries the fields this skill relies on: `name`, `description`, `version`, `authors`, `date`, `status`, `type` (`atomic` | `composite`), `method_origin_citation`, `protocol_citation`, `artifact_doi`, `collection_doi`, `license`, `category`, `tags`, `protocol_url`, `upstream_repositories`, `database_urls`, `protocols_used`.
+2. For each registered entry in that file, fetch its `PROTOCOLS.yaml` index using its `index_url`. Each protocol entry carries the fields this skill relies on: `name`, `description`, `version`, `authors`, `date`, `status`, `type` (`atomic` | `composite`), `method_origin_citation`, `protocol_citation`, `artifact_doi`, `collection_doi`, `license`, `category`, `tags`, `reviews`, `protocol_url`, `upstream_repositories`, `database_urls`, `protocols_used`.
 3. Merge all protocol entries from all fetched indices into a single available protocol list. **Carry the parent metadata onto each entry as you merge it**: `trust_tier` comes from the repository's entry in `registry.yaml`, and the repository name from the index's top-level `repository` field. Neither is a property of an individual protocol, and without them the ranking and display below have nothing to work with.
-4. **If the registry or an index cannot be fetched** — no network, a blocked host, a malformed file — and the user did not ask for a protocol by name, say which fetch failed, then carry out the request without a protocol, under the rules of step 2.4. This skill now loads for ordinary analysis requests, and an unreachable registry must not stop the user's analysis. If the user did name a protocol, report the failure and stop.
+4. **Work out each entry's review status** from its `reviews`. Count only the reviews whose `protocol_version` equals the entry's `version`: a review of an earlier release says nothing about this one.
+   - With no such review, or no `reviews` field at all, the review status is **unreviewed**. If an earlier release was reviewed, add that, as in "unreviewed (v1.0.0 was `approved`)".
+   - Otherwise it is every such review's status with the reviewer's name, as in "`approved` by [reviewer]". Where reviewers disagree, give them all rather than choosing one.
+   - A review's status is a reviewer's assessment, and is separate from the protocol's own `status`. `deprecated` can appear in either, with different consequences in step 3.
+5. **If the registry or an index cannot be fetched** — no network, a blocked host, a malformed file — and the user did not ask for a protocol by name, say which fetch failed, then carry out the request without a protocol, under the rules of step 2.4. This skill now loads for ordinary analysis requests, and an unreachable registry must not stop the user's analysis. If the user did name a protocol, report the failure and stop.
 
 ### 2. Match Protocol to Request
 
 1. If the user named a specific repository or version — "the `waldronlab/agent-protocols` version", "v1.2.1 of independent-filtering-variance" — treat those as **hard filters**, applied before any ranking. If nothing matches exactly, say so and stop rather than falling back to a same-named protocol from another repository or a different release; silently substituting either breaks the provenance this skill exists to preserve.
 2. Match the user's stated task to the remaining protocols using `name`, `description`, `category`, and `tags`.
-3. If there are multiple matches, rank them by `trust_tier` (descending), and then by `status` (preferring `stable`).
+3. If there are multiple matches, rank them by `trust_tier` (descending), then by `status` (preferring `stable`), and break any remaining tie by review status (step 1.4, from `reviews`): `approved` or `verified-with-benchmark` first, then unreviewed, then any with a `changes-requested` or `deprecated` review of this version.
 4. **If no protocol matches** and the user did not name one, say so in one sentence, naming the registry checked, and carry out the request without a protocol. In that case:
    - Emit no Method Provenance block and no AI Agent Protocol attribution sentence: no protocol was followed, and your own implementation is not one.
    - Do not present a near match as the protocol for the task, and do not apply one the user did not ask for.
@@ -46,10 +50,10 @@ Finds and executes citable, versioned analysis protocols from federated reposito
 ### 3. Present Selection to User
 
 1. Show the top 1-3 matches to the user.
-2. For each match, provide the `name`, repository name, `version`, `status`, `trust_tier`, and `description`.
+2. For each match, provide the `name`, repository name, `version`, `status`, `trust_tier`, review status, and `description`.
 3. Ask the user to confirm which protocol to run.
 
-Once a protocol is selected, resolve its dependencies (step 4) and then apply these status rules to
+Once a protocol is selected, resolve its dependencies (step 4) and then apply these rules to
 **every protocol in the resolved execution chain**, not only the one the user chose. A `stable`
 composite may depend on a protocol that is not, and executing it unannounced would be exactly the
 silent substitution this skill is meant to prevent:
@@ -57,6 +61,11 @@ silent substitution this skill is meant to prevent:
    - *Warning*: status `draft` — warn the user that it may be unstable, naming which protocol in the chain it is.
    - *Warning*: status `superseded` — warn the user and suggest checking for a newer version or successor protocol.
    - *Error*: status `deprecated` — refuse to run **any part of the chain** unless explicitly overridden.
+   - *Warning*: review status unreviewed — warn the user that nobody has reviewed the version about to run, naming the protocol and version, and the earlier release that was reviewed if there is one.
+   - *Warning*: review status `changes-requested` — warn the user that a reviewer asked for changes to this version, naming the reviewer.
+   - *Warning*: review status `deprecated` — warn the user that a reviewer found this version invalid, obsolete, or superseded, naming the reviewer. Only the protocol's own `status` refuses a run.
+
+The review warnings do not stop the run. Give them even when another review of the same version approved it.
 
 ### 4. Resolve Dependencies
 
@@ -69,7 +78,7 @@ silent substitution this skill is meant to prevent:
    ```
 2. Resolve each dependency in the merged federation index by **`name`, `repository`, and exact `version`**. `protocols_used.version` is an exact requirement, not a minimum: running a different release of a declared dependency changes what was executed while the provenance block still claims the declared version. If no entry matches all three, report which dependency could not be resolved and abort.
 3. Order execution: Dependencies must be executed *before* the main protocol, in the order they are declared.
-4. Apply the status rules from step 3 to every protocol resolved here before executing anything.
+4. Apply the status and review rules from step 3 to every protocol resolved here before executing anything.
 5. *Constraint*: Composite protocols define single-level execution dependencies across constituent atomic protocols. If a dependency itself has dependencies, inform the user and abort.
 
 ### 5. Fetch Content and Compile Citations
@@ -96,6 +105,7 @@ silent substitution this skill is meant to prevent:
    Protocol DOI: [artifact_doi if present]
    Publication DOI: [protocol_citation — omit this line when it equals the Repository DOI or the Protocol DOI above, which means this protocol is a first definition published there, and the same DOI must not appear twice]
    Trust tier: [trust_tier]
+   Review status: [review status of this version from step 1.4, or "unreviewed"]
    License: [license]
 
    [Include the Level 2 heading and the list below it only when a protocol in the chain carries a `method_origin_citation`. Otherwise leave out both: do not write the heading with "None" under it.]
@@ -151,7 +161,7 @@ silent substitution this skill is meant to prevent:
 **User**: "Search for a metagenomics taxonomy protocol and run it"
 
 **Skill produces**:
-- A short list of matching protocols with version, status, trust tier, and description
+- A short list of matching protocols with version, status, trust tier, review status, and description
 - A request for the user to confirm which protocol to run
 - A method provenance block before any execution begins
 - The executed steps and logs
